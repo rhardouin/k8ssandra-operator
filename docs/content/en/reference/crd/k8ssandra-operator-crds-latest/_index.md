@@ -1336,6 +1336,24 @@ authentication anymore. The value of this field will be ignored.<br/>
         </td>
         <td>false</td>
       </tr><tr>
+        <td><b><a href="#k8ssandraclusterspeccassandralegacycqlcredentialssecretref">legacyCqlCredentialsSecretRef</a></b></td>
+        <td>object</td>
+        <td>
+          LegacyCqlCredentialsSecretRef references credentials used only to discover a legacy
+Cassandra cluster. The Secret must be in the K8ssandraCluster namespace.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b><a href="#k8ssandraclusterspeccassandralegacycqltlssecretref">legacyCqlTLSSecretRef</a></b></td>
+        <td>object</td>
+        <td>
+          LegacyCqlTLSSecretRef references source TLS material used only to discover a legacy
+Cassandra cluster. The Secret must be in the K8ssandraCluster namespace and contain
+PEM-encoded ca.crt data; optional PEM-encoded tls.crt and tls.key entries must be
+provided together. Secret content validation occurs during controller reconciliation.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
         <td><b><a href="#k8ssandraclusterspeccassandramanagementapiauth">managementApiAuth</a></b></td>
         <td>object</td>
         <td>
@@ -48439,6 +48457,76 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 </table>
 
 
+#### K8ssandraCluster.spec.cassandra.legacyCqlCredentialsSecretRef
+<sup><sup>[↩ Parent](#k8ssandraclusterspeccassandra)</sup></sup>
+
+
+
+LegacyCqlCredentialsSecretRef references credentials used only to discover a legacy
+Cassandra cluster. The Secret must be in the K8ssandraCluster namespace.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>name</b></td>
+        <td>string</td>
+        <td>
+          Name of the referent.
+This field is effectively required, but due to backwards compatibility is
+allowed to be empty. Instances of this type with an empty value here are
+almost certainly wrong.
+More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names<br/>
+          <br/>
+            <i>Default</i>: <br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+#### K8ssandraCluster.spec.cassandra.legacyCqlTLSSecretRef
+<sup><sup>[↩ Parent](#k8ssandraclusterspeccassandra)</sup></sup>
+
+
+
+LegacyCqlTLSSecretRef references source TLS material used only to discover a legacy
+Cassandra cluster. The Secret must be in the K8ssandraCluster namespace and contain
+PEM-encoded ca.crt data; optional PEM-encoded tls.crt and tls.key entries must be
+provided together. Secret content validation occurs during controller reconciliation.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>name</b></td>
+        <td>string</td>
+        <td>
+          Name of the referent.
+This field is effectively required, but due to backwards compatibility is
+allowed to be empty. Instances of this type with an empty value here are
+almost certainly wrong.
+More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names<br/>
+          <br/>
+            <i>Default</i>: <br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
 #### K8ssandraCluster.spec.cassandra.managementApiAuth
 <sup><sup>[↩ Parent](#k8ssandraclusterspeccassandra)</sup></sup>
 
@@ -68742,6 +68830,13 @@ relative to it. I wanted to inline the field but when I do it won't serialize.
         </td>
         <td>false</td>
       </tr><tr>
+        <td><b><a href="#k8ssandraclusterstatuslegacyrfdiscovery">legacyRFDiscovery</a></b></td>
+        <td>object</td>
+        <td>
+          LegacyRFDiscovery records pre-creation legacy system-keyspace discovery state.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
         <td><b>observedGeneration</b></td>
         <td>integer</td>
         <td>
@@ -68791,6 +68886,20 @@ relative to it. I wanted to inline the field but when I do it won't serialize.
           LastTransitionTime is the last time the condition transited from one status to another.<br/>
           <br/>
             <i>Format</i>: date-time<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>message</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>reason</b></td>
+        <td>string</td>
+        <td>
+          <br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -69385,6 +69494,638 @@ object.<br/>
           LastTransitionTime is the last time the condition transited from one status to another.<br/>
           <br/>
             <i>Format</i>: date-time<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+#### K8ssandraCluster.status.legacyRFDiscovery
+<sup><sup>[↩ Parent](#k8ssandraclusterstatus)</sup></sup>
+
+
+
+LegacyRFDiscovery records pre-creation legacy system-keyspace discovery state.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b><a href="#k8ssandraclusterstatuslegacyrfdiscoveryacceptedsnapshot">acceptedSnapshot</a></b></td>
+        <td>object</td>
+        <td>
+          LegacyRFSnapshot is the immutable accepted observation of a legacy Cassandra cluster.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b><a href="#k8ssandraclusterstatuslegacyrfdiscoverycurrentmanagedlocationsindex">currentManagedLocations</a></b></td>
+        <td>[]object</td>
+        <td>
+          <br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>lastTransitionTime</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+          <br/>
+            <i>Format</i>: date-time<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>managedCreationObserved</b></td>
+        <td>boolean</td>
+        <td>
+          <br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b><a href="#k8ssandraclusterstatuslegacyrfdiscoverymanagedlocationhistoryindex">managedLocationHistory</a></b></td>
+        <td>[]object</td>
+        <td>
+          <br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>message</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>observedGeneration</b></td>
+        <td>integer</td>
+        <td>
+          <br/>
+          <br/>
+            <i>Format</i>: int64<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>phase</b></td>
+        <td>string</td>
+        <td>
+          LegacyRFDiscoveryPhase is the public lifecycle state of legacy replication discovery.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>reason</b></td>
+        <td>string</td>
+        <td>
+          LegacyRFDiscoveryReason is a stable, sanitized discovery outcome code.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>snapshotHash</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+#### K8ssandraCluster.status.legacyRFDiscovery.acceptedSnapshot
+<sup><sup>[↩ Parent](#k8ssandraclusterstatuslegacyrfdiscovery)</sup></sup>
+
+
+
+LegacyRFSnapshot is the immutable accepted observation of a legacy Cassandra cluster.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>acceptedAt</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+          <br/>
+            <i>Format</i>: date-time<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>acceptedGeneration</b></td>
+        <td>integer</td>
+        <td>
+          <br/>
+          <br/>
+            <i>Format</i>: int64<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b><a href="#k8ssandraclusterstatuslegacyrfdiscoveryacceptedsnapshotacceptedmanagedlocationsindex">acceptedManagedLocations</a></b></td>
+        <td>[]object</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>acceptedSeedDigest</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>acceptedSeeds</b></td>
+        <td>[]string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b><a href="#k8ssandraclusterstatuslegacyrfdiscoveryacceptedsnapshotattempttraceindex">attemptTrace</a></b></td>
+        <td>[]object</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>authoritativeEndpoint</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>clusterUID</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b><a href="#k8ssandraclusterstatuslegacyrfdiscoveryacceptedsnapshotdiscoverylocation">discoveryLocation</a></b></td>
+        <td>object</td>
+        <td>
+          LegacyRFManagedLocation identifies one Kubernetes location in the managed-state safety domain
+and the Cassandra datacenter name owned by the resource at that location.<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>expectedClusterName</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>hash</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>identityFingerprint</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>markerVersion</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>observedExternalDatacenters</b></td>
+        <td>[]string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>partitioner</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>protocolVersion</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b><a href="#k8ssandraclusterstatuslegacyrfdiscoveryacceptedsnapshotreplication">replication</a></b></td>
+        <td>object</td>
+        <td>
+          LegacySystemKeyspaceReplication preserves the independent replication map for each
+supported legacy system keyspace. A nil map and an empty map remain distinct on the wire.<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>schemaFingerprint</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>serverType</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>sourceVersion</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>topologyFingerprint</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>workerImageDigest</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b><a href="#k8ssandraclusterstatuslegacyrfdiscoveryacceptedsnapshotsecretbindingsindex">secretBindings</a></b></td>
+        <td>[]object</td>
+        <td>
+          <br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+#### K8ssandraCluster.status.legacyRFDiscovery.acceptedSnapshot.acceptedManagedLocations[index]
+<sup><sup>[↩ Parent](#k8ssandraclusterstatuslegacyrfdiscoveryacceptedsnapshot)</sup></sup>
+
+
+
+LegacyRFManagedLocation identifies one Kubernetes location in the managed-state safety domain
+and the Cassandra datacenter name owned by the resource at that location.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>k8sContext</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>name</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>namespace</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>datacenterName</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+#### K8ssandraCluster.status.legacyRFDiscovery.acceptedSnapshot.attemptTrace[index]
+<sup><sup>[↩ Parent](#k8ssandraclusterstatuslegacyrfdiscoveryacceptedsnapshot)</sup></sup>
+
+
+
+LegacyRFEndpointAttemptSummary preserves bounded discovery evidence without private failure details.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>attemptIndex</b></td>
+        <td>integer</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>endpoint</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>outcome</b></td>
+        <td>enum</td>
+        <td>
+          LegacyRFEndpointAttemptOutcome is the sanitized public outcome of one ordered seed attempt.<br/>
+          <br/>
+            <i>Enum</i>: Failed, Accepted, Skipped<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>reason</b></td>
+        <td>string</td>
+        <td>
+          LegacyRFDiscoveryReason is a stable, sanitized discovery outcome code.<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+#### K8ssandraCluster.status.legacyRFDiscovery.acceptedSnapshot.discoveryLocation
+<sup><sup>[↩ Parent](#k8ssandraclusterstatuslegacyrfdiscoveryacceptedsnapshot)</sup></sup>
+
+
+
+LegacyRFManagedLocation identifies one Kubernetes location in the managed-state safety domain
+and the Cassandra datacenter name owned by the resource at that location.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>k8sContext</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>name</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>namespace</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>datacenterName</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+#### K8ssandraCluster.status.legacyRFDiscovery.acceptedSnapshot.replication
+<sup><sup>[↩ Parent](#k8ssandraclusterstatuslegacyrfdiscoveryacceptedsnapshot)</sup></sup>
+
+
+
+LegacySystemKeyspaceReplication preserves the independent replication map for each
+supported legacy system keyspace. A nil map and an empty map remain distinct on the wire.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>systemAuth</b></td>
+        <td>map[string]integer</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>systemDistributed</b></td>
+        <td>map[string]integer</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>systemTraces</b></td>
+        <td>map[string]integer</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr></tbody>
+</table>
+
+
+#### K8ssandraCluster.status.legacyRFDiscovery.acceptedSnapshot.secretBindings[index]
+<sup><sup>[↩ Parent](#k8ssandraclusterstatuslegacyrfdiscoveryacceptedsnapshot)</sup></sup>
+
+
+
+LegacyRFSecretBinding identifies Secret metadata used by a discovery attempt without
+persisting any Secret data.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>keys</b></td>
+        <td>[]string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>name</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>namespace</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>purpose</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>resourceVersion</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>sourceContext</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr></tbody>
+</table>
+
+
+#### K8ssandraCluster.status.legacyRFDiscovery.currentManagedLocations[index]
+<sup><sup>[↩ Parent](#k8ssandraclusterstatuslegacyrfdiscovery)</sup></sup>
+
+
+
+LegacyRFManagedLocation identifies one Kubernetes location in the managed-state safety domain
+and the Cassandra datacenter name owned by the resource at that location.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>k8sContext</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>name</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>namespace</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>datacenterName</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+#### K8ssandraCluster.status.legacyRFDiscovery.managedLocationHistory[index]
+<sup><sup>[↩ Parent](#k8ssandraclusterstatuslegacyrfdiscovery)</sup></sup>
+
+
+
+LegacyRFManagedLocation identifies one Kubernetes location in the managed-state safety domain
+and the Cassandra datacenter name owned by the resource at that location.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>k8sContext</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>name</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>namespace</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>datacenterName</b></td>
+        <td>string</td>
+        <td>
+          <br/>
         </td>
         <td>false</td>
       </tr></tbody>

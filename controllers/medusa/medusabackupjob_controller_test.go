@@ -443,15 +443,16 @@ func (f *fakeMedusaClientFactory) GetRequestedBackups(dc string) map[string][]st
 	requestedBackups := make(map[string][]string)
 	for k, v := range f.clients {
 		if v.DcName == dc {
-			requestedBackups[k] = v.RequestedBackups
+			requestedBackups[k] = v.requestedBackupsSnapshot()
 		}
 	}
 	return requestedBackups
 }
 
 type fakeMedusaClient struct {
-	RequestedBackups []string
-	DcName           string
+	requestedBackupsMutex sync.RWMutex
+	RequestedBackups      []string
+	DcName                string
 	// statusPolls counts the BackupStatus calls per backup name
 	statusPolls map[string]int
 }
@@ -467,7 +468,15 @@ func newFakeMedusaClient(dcName string) *fakeMedusaClient {
 }
 
 func (c *fakeMedusaClient) Clear() {
+	c.requestedBackupsMutex.Lock()
+	defer c.requestedBackupsMutex.Unlock()
 	c.RequestedBackups = make([]string, 0)
+}
+
+func (c *fakeMedusaClient) requestedBackupsSnapshot() []string {
+	c.requestedBackupsMutex.RLock()
+	defer c.requestedBackupsMutex.RUnlock()
+	return append([]string(nil), c.RequestedBackups...)
 }
 
 func (c *fakeMedusaClient) Close() error {
@@ -475,12 +484,14 @@ func (c *fakeMedusaClient) Close() error {
 }
 
 func (c *fakeMedusaClient) CreateBackup(ctx context.Context, name string, backupType string) (*medusa.BackupResponse, error) {
+	c.requestedBackupsMutex.Lock()
+	defer c.requestedBackupsMutex.Unlock()
 	c.RequestedBackups = append(c.RequestedBackups, name)
 	return &medusa.BackupResponse{BackupName: name, Status: medusa.StatusType_IN_PROGRESS}, nil
 }
 
 func (c *fakeMedusaClient) GetBackup(ctx context.Context, name string) (*medusa.BackupSummary, error) {
-	for _, requested := range c.RequestedBackups {
+	for _, requested := range c.requestedBackupsSnapshot() {
 		if requested == name {
 			return fakeBackupSummary(name), nil
 		}
@@ -490,9 +501,10 @@ func (c *fakeMedusaClient) GetBackup(ctx context.Context, name string) (*medusa.
 }
 
 func (c *fakeMedusaClient) GetBackups(ctx context.Context) ([]*medusa.BackupSummary, error) {
+	requestedBackups := c.requestedBackupsSnapshot()
 	backups := make([]*medusa.BackupSummary, 0)
 
-	for _, name := range c.RequestedBackups {
+	for _, name := range requestedBackups {
 		backups = append(backups, fakeBackupSummary(name))
 	}
 	return backups, nil
@@ -584,6 +596,8 @@ func (c *fakeMedusaClient) BackupStatus(ctx context.Context, name string) (*medu
 }
 
 func (c *fakeMedusaClient) PurgeBackups(ctx context.Context) (*medusa.PurgeBackupsResponse, error) {
+	c.requestedBackupsMutex.Lock()
+	defer c.requestedBackupsMutex.Unlock()
 	size := len(c.RequestedBackups)
 	if size > fakeMaxBackupCount {
 		c.RequestedBackups = c.RequestedBackups[size-fakeMaxBackupCount:]
