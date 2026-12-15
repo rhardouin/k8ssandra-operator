@@ -743,10 +743,10 @@ func acceptanceFixture(t *testing.T) (*api.K8ssandraCluster, discovery.Attempt, 
 	}
 	result := discovery.DiscoveryResult{SchemaVersion: attempt.ProtocolVersion, ClusterUID: attempt.ClusterUID,
 		Generation: attempt.Generation, MarkerVersion: attempt.MarkerVersion, ProtocolVersion: attempt.ProtocolVersion,
-		AttemptID: attempt.AttemptID, OrderedSeeds: append([]netip.AddrPort(nil), seeds...), SeedDigest: digest,
+		AttemptID: attempt.AttemptID, OrderedSeeds: append([]string(nil), seeds...), SeedDigest: digest,
 		SecretBindings: append([]discovery.SecretBinding(nil), bindings...), WorkerImageDigest: attempt.WorkerImageDigest,
 		Authoritative: &discovery.AuthoritativeCandidate{AttemptID: attempt.AttemptID,
-			AttemptIndex: 0, Endpoint: seeds[0], ClusterName: "legacy", SourceVersion: "4.1.8",
+			AttemptIndex: 0, Endpoint: netip.MustParseAddrPort(seeds[0]), ClusterName: "legacy", SourceVersion: "4.1.8",
 			ObservedExternalDCs: []string{"legacy-a", "legacy-b"}},
 		AttemptTrace: []discovery.EndpointAttemptSummary{
 			{AttemptIndex: 0, Endpoint: seeds[0], Outcome: discovery.EndpointAttemptAccepted},
@@ -760,7 +760,7 @@ func acceptanceFixture(t *testing.T) (*api.K8ssandraCluster, discovery.Attempt, 
 	snapshot.ProtocolVersion = attempt.ProtocolVersion
 	snapshot.AcceptedSeeds = []string{"192.0.2.10", "192.0.2.11"}
 	snapshot.AcceptedSeedDigest = digest
-	snapshot.AuthoritativeEndpoint = seeds[0].String()
+	snapshot.AuthoritativeEndpoint = seeds[0]
 	snapshot.AttemptTrace = toAPIAttemptTrace(result.AttemptTrace)
 	snapshot.ExpectedClusterName = cluster.CassClusterName()
 	snapshot.SourceVersion = "4.1.8"

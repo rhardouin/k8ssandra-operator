@@ -2,6 +2,7 @@ package k8ssandra
 
 import (
 	"context"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -33,7 +34,7 @@ func TestMarkedLegacyRFFlatAnnotationDoesNotSupplyInitialReplication(t *testing.
 func TestLegacyRFAttemptTracePersistsAndIsBoundToAcceptedSnapshot(t *testing.T) {
 	cluster, attempt, result, _ := acceptanceFixture(t)
 	result.Authoritative.AttemptIndex = 1
-	result.Authoritative.Endpoint = attempt.OrderedSeeds[1]
+	result.Authoritative.Endpoint = netip.MustParseAddrPort(attempt.OrderedSeeds[1])
 	result.AttemptTrace = []discovery.EndpointAttemptSummary{
 		{AttemptIndex: 0, Endpoint: attempt.OrderedSeeds[0], Outcome: discovery.EndpointAttemptFailed, Reason: api.LegacyRFReasonContactUnreachable},
 		{AttemptIndex: 1, Endpoint: attempt.OrderedSeeds[1], Outcome: discovery.EndpointAttemptAccepted},
@@ -50,13 +51,49 @@ func TestLegacyRFAttemptTracePersistsAndIsBoundToAcceptedSnapshot(t *testing.T) 
 	accepted, err := BuildLegacyRFAcceptedStatus(nil, snapshot, snapshot.AcceptedManagedLocations)
 	require.NoError(t, err)
 	snapshot.AttemptTrace[0].Endpoint = "changed"
-	require.Equal(t, attempt.OrderedSeeds[0].String(), accepted.AcceptedSnapshot.AttemptTrace[0].Endpoint)
+	require.Equal(t, attempt.OrderedSeeds[0], accepted.AcceptedSnapshot.AttemptTrace[0].Endpoint)
 	snapshot.AttemptTrace = toAPIAttemptTrace(result.AttemptTrace)
 
 	input := LegacyRFAcceptanceInput{Attempt: attempt, Result: result, Snapshot: snapshot}
 	require.NoError(t, validateLegacyRFResultBindings(cluster, input))
 	snapshot.AttemptTrace[0].Outcome = api.LegacyRFEndpointAttemptSkipped
 	require.ErrorContains(t, validateLegacyRFResultBindings(cluster, input), "payload binding changed")
+}
+
+func TestLegacyRFHostnameSeedsAreAcceptedAndCopiedToManagedDatacenters(t *testing.T) {
+	cluster, attempt, result, _ := acceptanceFixture(t)
+	cluster.Spec.Cassandra.AdditionalSeeds = []string{"Seed-A.Legacy.Test", "192.0.2.11"}
+	seeds, digest, err := discovery.CanonicalizeSeeds(cluster.Spec.Cassandra.AdditionalSeeds)
+	require.NoError(t, err)
+	attempt.OrderedSeeds, attempt.SeedDigest = seeds, digest
+	result.OrderedSeeds, result.SeedDigest = append([]string(nil), seeds...), digest
+	result.Authoritative.Endpoint = netip.MustParseAddrPort("198.51.100.7:9042")
+	result.AttemptTrace = []discovery.EndpointAttemptSummary{
+		{AttemptIndex: 0, Endpoint: seeds[0], Outcome: discovery.EndpointAttemptAccepted},
+		{AttemptIndex: 1, Endpoint: seeds[1], Outcome: discovery.EndpointAttemptSkipped},
+	}
+	result = canonicalAcceptanceResult(t, result)
+
+	snapshot, err := legacyRFSnapshotFromResult(cluster, attempt, result, time.Unix(1, 0))
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"seed-a.legacy.test", "192.0.2.11"}, snapshot.AcceptedSeeds)
+	require.Equal(t, digest, snapshot.AcceptedSeedDigest)
+	require.Equal(t, "198.51.100.7:9042", snapshot.AuthoritativeEndpoint)
+	require.Equal(t, "seed-a.legacy.test:9042", snapshot.AttemptTrace[0].Endpoint)
+	require.NoError(t, validateLegacyRFResultBindings(cluster, LegacyRFAcceptanceInput{Attempt: attempt, Result: result, Snapshot: snapshot}))
+	fromSnapshot, err := attemptFromAcceptedSnapshot(snapshot)
+	require.NoError(t, err)
+	require.Equal(t, attempt.OrderedSeeds, fromSnapshot.OrderedSeeds)
+
+	cluster.Status.LegacyRFDiscovery = acceptedStatus(snapshot)
+	managedSeeds, err := acceptedLegacyRFSeeds(cluster, cluster.Spec.Cassandra.AdditionalSeeds)
+	require.NoError(t, err)
+	require.Equal(t, []string{"seed-a.legacy.test", "192.0.2.11"}, managedSeeds)
+
+	cluster.Spec.Cassandra.AdditionalSeeds = []string{"seed-b.legacy.test", "192.0.2.11"}
+	require.ErrorContains(t, validateLegacyRFResultBindings(cluster, LegacyRFAcceptanceInput{Attempt: attempt, Result: result, Snapshot: snapshot}),
+		"ordered seed binding changed")
 }
 
 func TestLegacyRFSecretBindingComparisonIsCanonicalAndStrict(t *testing.T) {

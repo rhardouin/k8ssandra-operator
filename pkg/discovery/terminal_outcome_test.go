@@ -47,7 +47,7 @@ func TestSignedDiscoveryResultRoundTripsExactlyOneTerminalOutcome(t *testing.T) 
 
 	invalid := success
 	invalid.Authoritative = &AuthoritativeCandidate{
-		AttemptID: success.AttemptID, AttemptIndex: 0, Endpoint: success.OrderedSeeds[0],
+		AttemptID: success.AttemptID, AttemptIndex: 0, Endpoint: netip.MustParseAddrPort(success.OrderedSeeds[0]),
 	}
 	_, err = SignResult(invalid, key, api.LegacyRFDiscoveryMaxResultBytes)
 	require.ErrorContains(t, err, "exactly one")
@@ -108,7 +108,7 @@ func TestEndpointFailurePrecedenceCoversAuthoritativeSetAndRanksPermanentFirst(t
 }
 
 func failedAttemptTrace(
-	endpoints []netip.AddrPort,
+	endpoints []string,
 	reason api.LegacyRFDiscoveryReason,
 ) []EndpointAttemptSummary {
 	trace := make([]EndpointAttemptSummary, len(endpoints))

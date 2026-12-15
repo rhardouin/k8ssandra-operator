@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"slices"
 
 	api "github.com/k8ssandra/k8ssandra-operator/apis/k8ssandra/v1alpha1"
 )
@@ -22,7 +23,7 @@ type DiscoveryResult struct {
 	MarkerVersion     string                        `json:"markerVersion"`
 	ProtocolVersion   string                        `json:"protocolVersion"`
 	AttemptID         string                        `json:"attemptID"`
-	OrderedSeeds      []netip.AddrPort              `json:"orderedSeeds"`
+	OrderedSeeds      []string                      `json:"orderedSeeds"`
 	SeedDigest        string                        `json:"seedDigest"`
 	SecretBindings    []SecretBinding               `json:"secretBindings,omitempty"`
 	WorkerImageDigest string                        `json:"workerImageDigest"`
@@ -46,7 +47,7 @@ type ExpectedResult struct {
 	MarkerVersion     string
 	ProtocolVersion   string
 	AttemptID         string
-	OrderedSeeds      []netip.AddrPort
+	OrderedSeeds      []string
 	SeedDigest        string
 	SecretBindings    []SecretBinding
 	WorkerImageDigest string
@@ -142,7 +143,7 @@ func normalizeResult(result DiscoveryResult) (DiscoveryResult, error) {
 		return DiscoveryResult{}, err
 	}
 	result.SecretBindings = bindings
-	result.OrderedSeeds = append([]netip.AddrPort(nil), result.OrderedSeeds...)
+	result.OrderedSeeds = append([]string(nil), result.OrderedSeeds...)
 	result.AttemptTrace = append([]EndpointAttemptSummary(nil), result.AttemptTrace...)
 	if err := validateAttemptTrace(result); err != nil {
 		return DiscoveryResult{}, err
@@ -301,7 +302,7 @@ func validateExpectedResult(result DiscoveryResult, expected ExpectedResult) err
 		result.ProtocolVersion != expected.ProtocolVersion || result.AttemptID != expected.AttemptID {
 		return errors.New("result identity binding is stale")
 	}
-	if result.SeedDigest != expected.SeedDigest || !equalSeeds(result.OrderedSeeds, expected.OrderedSeeds) {
+	if result.SeedDigest != expected.SeedDigest || !slices.Equal(result.OrderedSeeds, expected.OrderedSeeds) {
 		return errors.New("result ordered-seed binding is stale")
 	}
 	bindingsMatch, err := equalBindings(result.SecretBindings, expected.SecretBindings)
@@ -314,20 +315,25 @@ func validateExpectedResult(result DiscoveryResult, expected ExpectedResult) err
 	if result.Authoritative != nil && (result.Authoritative.AttemptID != result.AttemptID ||
 		result.Authoritative.AttemptIndex < 0 ||
 		result.Authoritative.AttemptIndex >= len(result.OrderedSeeds) ||
-		result.Authoritative.Endpoint != result.OrderedSeeds[result.Authoritative.AttemptIndex]) {
+		!endpointMatchesContactPoint(result.Authoritative.Endpoint, result.OrderedSeeds[result.Authoritative.AttemptIndex])) {
 		return errors.New("authoritative endpoint provenance is stale")
 	}
 	return nil
 }
 
-func equalSeeds(left, right []netip.AddrPort) bool {
-	if len(left) != len(right) {
+// endpointMatchesContactPoint accepts the contact point itself for an IP contact point, and any
+// canonical CQL endpoint for a hostname contact point, which the worker resolved at attempt time.
+func endpointMatchesContactPoint(endpoint netip.AddrPort, contact string) bool {
+	if !endpoint.IsValid() || endpoint.Addr().Zone() != "" || endpoint.Addr().Is4In6() ||
+		endpoint.Port() != defaultCQLPort {
 		return false
 	}
-	for index := range left {
-		if left[index] != right[index] {
-			return false
-		}
+	host, err := canonicalContactPointHost(contact)
+	if err != nil {
+		return false
+	}
+	if address, err := netip.ParseAddr(host); err == nil {
+		return address == endpoint.Addr()
 	}
 	return true
 }

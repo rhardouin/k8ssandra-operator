@@ -2,7 +2,6 @@ package k8ssandra
 
 import (
 	"context"
-	"net/netip"
 	"testing"
 	"time"
 
@@ -78,7 +77,7 @@ func signedAttemptFailureResult(
 	result := discovery.DiscoveryResult{
 		SchemaVersion: attempt.ProtocolVersion, ClusterUID: attempt.ClusterUID, Generation: attempt.Generation,
 		MarkerVersion: attempt.MarkerVersion, ProtocolVersion: attempt.ProtocolVersion, AttemptID: attempt.AttemptID,
-		OrderedSeeds: append([]netip.AddrPort(nil), attempt.OrderedSeeds...), SeedDigest: attempt.SeedDigest,
+		OrderedSeeds: append([]string(nil), attempt.OrderedSeeds...), SeedDigest: attempt.SeedDigest,
 		SecretBindings: attempt.Connection.SecretBindings, WorkerImageDigest: attempt.WorkerImageDigest,
 		Failure: &failure, AttemptTrace: trace,
 	}

@@ -59,7 +59,7 @@ func TestWorkerAttemptTraceRecordsBoundedSanitizedAllFailureOutcome(t *testing.T
 
 func TestDiscoveryResultRejectsUnboundedOrNonPublicAttemptTrace(t *testing.T) {
 	result, _ := validProtocolResult(t)
-	result.OrderedSeeds = make([]netip.AddrPort, MaximumAttemptTraceEntries+1)
+	result.OrderedSeeds = make([]string, MaximumAttemptTraceEntries+1)
 	result.AttemptTrace = make([]EndpointAttemptSummary, MaximumAttemptTraceEntries+1)
 
 	_, err := SignResult(result, []byte("signing-key"), api.LegacyRFDiscoveryMaxResultBytes)
@@ -67,7 +67,7 @@ func TestDiscoveryResultRejectsUnboundedOrNonPublicAttemptTrace(t *testing.T) {
 
 	result, _ = validProtocolResult(t)
 	result.Authoritative.AttemptIndex = 1
-	result.Authoritative.Endpoint = result.OrderedSeeds[1]
+	result.Authoritative.Endpoint = netip.MustParseAddrPort(result.OrderedSeeds[1])
 	result.AttemptTrace[0] = EndpointAttemptSummary{AttemptIndex: 0, Endpoint: result.OrderedSeeds[0], Outcome: EndpointAttemptFailed,
 		Reason: api.LegacyRFDiscoveryReason("password=do-not-persist")}
 	result.AttemptTrace[1] = EndpointAttemptSummary{AttemptIndex: 1, Endpoint: result.OrderedSeeds[1], Outcome: EndpointAttemptAccepted}

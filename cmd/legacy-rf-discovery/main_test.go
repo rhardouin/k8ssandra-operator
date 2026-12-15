@@ -96,7 +96,7 @@ func TestRunWritesOneCanonicalSignedResultWithoutLoggingSecrets(t *testing.T) {
 	require.Zero(t, exitCode)
 	require.Empty(t, stdout.String())
 	require.Empty(t, stderr.String())
-	require.Equal(t, []netip.AddrPort{attempt.OrderedSeeds[0]}, observer.calls)
+	require.Equal(t, []netip.AddrPort{netip.MustParseAddrPort(attempt.OrderedSeeds[0])}, observer.calls)
 
 	require.Equal(t, []resultConfigMapTarget{{Namespace: "worker-ns", Name: "attempt-result", Key: "result.json"}}, publisher.targets)
 	require.Len(t, publisher.bodies, 1)
@@ -115,6 +115,52 @@ func TestRunWritesOneCanonicalSignedResultWithoutLoggingSecrets(t *testing.T) {
 	require.EqualValues(t, 10, result.Authoritative.Replication.SystemAuth.Replication["legacy-e"])
 	require.NotContains(t, string(body), "user-canary")
 	require.NotContains(t, string(body), "password-canary")
+}
+
+type fakeResolver map[string][]netip.Addr
+
+func (resolver fakeResolver) LookupNetIP(_ context.Context, _, host string) ([]netip.Addr, error) {
+	if addresses, found := resolver[host]; found {
+		return addresses, nil
+	}
+	return nil, errors.New("no such host")
+}
+
+func TestRunResolvesHostnameContactPointsAndSignsCanonicalContactPoints(t *testing.T) {
+	directory := t.TempDir()
+	attempt := validExecutableAttempt(t)
+	var err error
+	attempt.OrderedSeeds, attempt.SeedDigest, err = discovery.CanonicalizeSeeds([]string{"Missing.Example.Test", "seed.example.test"})
+	require.NoError(t, err)
+	key := bytes.Repeat([]byte{7}, resultSigningKeyLen)
+	paths := runPaths{
+		attempt: filepath.Join(directory, "attempt.json"), hmacKey: filepath.Join(directory, "hmac-key"),
+		resultNamespace: "worker-ns", resultConfigMap: "attempt-result", resultKey: resultConfigMapKey,
+	}
+	writeTerminalOutcomeInputs(t, paths, attempt, key)
+	observer := &fakeObserver{candidate: validExecutableCandidate()}
+	publisher := &fakeResultPublisher{}
+	dependencies := executableDependencies{
+		newObserver: func(discovery.CQLObserverOptions) (discovery.EndpointObserver, error) { return observer, nil },
+		resolver:    fakeResolver{"seed.example.test": {netip.MustParseAddr("192.0.2.11")}},
+		clock:       testClock{now: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)}, publisher: publisher,
+	}
+	var stdout, stderr bytes.Buffer
+
+	exitCode := run(context.Background(), paths.arguments(), &stdout, &stderr, dependencies)
+
+	require.Zero(t, exitCode, stderr.String())
+	require.Equal(t, []netip.AddrPort{netip.MustParseAddrPort("192.0.2.11:9042")}, observer.calls)
+	require.Len(t, publisher.bodies, 1)
+	result, err := discovery.ValidateResultEnvelope(publisher.bodies[0], key, expectedExecutableResult(attempt))
+	require.NoError(t, err)
+	require.Equal(t, []string{"missing.example.test:9042", "seed.example.test:9042"}, result.OrderedSeeds)
+	require.Equal(t, 1, result.Authoritative.AttemptIndex)
+	require.Equal(t, netip.MustParseAddrPort("192.0.2.11:9042"), result.Authoritative.Endpoint)
+	require.Equal(t, []discovery.EndpointAttemptSummary{
+		{AttemptIndex: 0, Endpoint: "missing.example.test:9042", Outcome: discovery.EndpointAttemptFailed, Reason: api.LegacyRFReasonContactUnreachable},
+		{AttemptIndex: 1, Endpoint: "seed.example.test:9042", Outcome: discovery.EndpointAttemptAccepted},
+	}, result.AttemptTrace)
 }
 
 func TestRunFailsClosedWithStableRedactedErrors(t *testing.T) {

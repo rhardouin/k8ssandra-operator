@@ -88,7 +88,12 @@ func (observer *CQLObserver) DiscoverCandidate(
 	if err := validateObserverRequest(ctx, endpoint, connection); err != nil {
 		return Candidate{}, err
 	}
-	session, err := observer.factory.Open(ctx, endpoint, observer.options)
+	options := observer.options
+	if options.TLSConfig != nil && connection.ServerName != "" {
+		options.TLSConfig = options.TLSConfig.Clone()
+		options.TLSConfig.ServerName = connection.ServerName
+	}
+	session, err := observer.factory.Open(ctx, endpoint, options)
 	if err != nil {
 		return Candidate{}, classifyCQLError(err)
 	}
@@ -468,7 +473,9 @@ func configureAuthenticationAndTLS(
 	}
 	if options.TLSConfig != nil {
 		tlsConfig := options.TLSConfig.Clone()
-		tlsConfig.ServerName = endpoint.Addr().String()
+		if tlsConfig.ServerName == "" {
+			tlsConfig.ServerName = endpoint.Addr().String()
+		}
 		tlsConfig.InsecureSkipVerify = false
 		config.SslOpts = &gocql.SslOptions{Config: tlsConfig}
 	}

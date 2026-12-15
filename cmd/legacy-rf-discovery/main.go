@@ -38,8 +38,10 @@ const (
 
 type executableDependencies struct {
 	newObserver func(discovery.CQLObserverOptions) (discovery.EndpointObserver, error)
-	clock       discovery.Clock
-	publisher   resultPublisher
+	// resolver resolves hostname contact points; nil uses net.DefaultResolver.
+	resolver  discovery.Resolver
+	clock     discovery.Clock
+	publisher resultPublisher
 }
 
 type executableOptions struct {
@@ -104,7 +106,7 @@ func execute(ctx context.Context, arguments []string, dependencies executableDep
 	if err != nil {
 		return fmt.Errorf("construct endpoint observer: %w", err)
 	}
-	return discoverAndPublish(ctx, attempt, options, observer, dependencies.clock, dependencies.publisher)
+	return discoverAndPublish(ctx, attempt, options, observer, dependencies)
 }
 
 func discoverAndPublish(
@@ -112,10 +114,9 @@ func discoverAndPublish(
 	attempt discovery.Attempt,
 	options executableOptions,
 	observer discovery.EndpointObserver,
-	clock discovery.Clock,
-	publisher resultPublisher,
+	dependencies executableDependencies,
 ) error {
-	worker, err := discovery.NewWorker(observer, clock, options.overallTimeout)
+	worker, err := discovery.NewWorker(observer, dependencies.resolver, dependencies.clock, options.overallTimeout)
 	if err != nil {
 		return fmt.Errorf("construct discovery worker: %w", err)
 	}
@@ -131,7 +132,7 @@ func discoverAndPublish(
 	if err != nil {
 		return err
 	}
-	if err = publisher.Publish(ctx, options.resultTarget, body); err != nil {
+	if err = dependencies.publisher.Publish(ctx, options.resultTarget, body); err != nil {
 		return fmt.Errorf("publish signed discovery result: %w", err)
 	}
 	return nil

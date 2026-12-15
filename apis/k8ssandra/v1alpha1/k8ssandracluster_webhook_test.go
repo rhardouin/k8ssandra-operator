@@ -454,9 +454,24 @@ func testLegacyRFLocalValidation(t *testing.T) {
 		{name: "valid Cassandra IPv6", configure: func(cluster *K8ssandraCluster) {
 			cluster.Spec.Cassandra.AdditionalSeeds = []string{"2001:db8::11"}
 		}},
-		{name: "FQDN seed", configure: func(cluster *K8ssandraCluster) {
-			cluster.Spec.Cassandra.AdditionalSeeds = []string{"seed.example.test"}
-		}, wantError: "IP literal"},
+		{name: "valid DNS hostname seeds", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"seed.example.test", "Seed-2.Example.Test", "seed3"}
+		}},
+		{name: "hostname with a trailing dot", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"seed.example.test."}
+		}, wantError: "IP literal or a DNS hostname"},
+		{name: "hostname with an underscore", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"seed_1.example.test"}
+		}, wantError: "IP literal or a DNS hostname"},
+		{name: "hostname with a port", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"seed.example.test:9042"}
+		}, wantError: "IP literal or a DNS hostname"},
+		{name: "numeric name that is not an IP literal", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"192.0.2.011"}
+		}, wantError: "IP literal or a DNS hostname"},
+		{name: "IPv6 seed with zone", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"fe80::1%eth0"}
+		}, wantError: "IP literal or a DNS hostname"},
 		{name: "seed with port", configure: func(cluster *K8ssandraCluster) {
 			cluster.Spec.Cassandra.AdditionalSeeds = []string{"192.0.2.11:9042"}
 		}, wantError: "IP literal"},

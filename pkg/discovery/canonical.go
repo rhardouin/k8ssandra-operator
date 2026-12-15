@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/netip"
+	"net"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,19 +16,22 @@ import (
 )
 
 // CanonicalizeSeeds validates, normalizes, and deduplicates contact points in spec order.
-func CanonicalizeSeeds(rawSeeds []string) ([]netip.AddrPort, string, error) {
-	canonical := make([]netip.AddrPort, 0, len(rawSeeds))
-	seen := make(map[netip.Addr]struct{}, len(rawSeeds))
+// A canonical contact point is "host:9042" where host is an unmapped IP literal or a lower-cased
+// DNS hostname; an IP contact point keeps the netip.AddrPort string form.
+func CanonicalizeSeeds(rawSeeds []string) ([]string, string, error) {
+	canonical := make([]string, 0, len(rawSeeds))
+	seen := make(map[string]struct{}, len(rawSeeds))
 	for index, rawSeed := range rawSeeds {
-		address, err := canonicalAddress(rawSeed)
+		host, err := api.CanonicalLegacyRFSeedHost(rawSeed)
 		if err != nil {
 			return nil, "", fmt.Errorf("canonicalize contact point %d: %w", index, err)
 		}
-		if _, duplicate := seen[address]; duplicate {
+		contact := net.JoinHostPort(host, cqlPort)
+		if _, duplicate := seen[contact]; duplicate {
 			continue
 		}
-		seen[address] = struct{}{}
-		canonical = append(canonical, netip.AddrPortFrom(address, defaultCQLPort))
+		seen[contact] = struct{}{}
+		canonical = append(canonical, contact)
 	}
 	if len(canonical) == 0 {
 		return nil, "", errors.New("at least one contact point is required")
@@ -40,30 +43,36 @@ func CanonicalizeSeeds(rawSeeds []string) ([]netip.AddrPort, string, error) {
 	return canonical, digest, nil
 }
 
-func canonicalAddress(raw string) (netip.Addr, error) {
-	if raw == "" || strings.TrimSpace(raw) != raw {
-		return netip.Addr{}, errors.New("contact point must not be empty or contain whitespace")
-	}
-	address, err := netip.ParseAddr(raw)
+// ContactPointHost returns the host of a canonical contact point, as stored in accepted seeds.
+func ContactPointHost(contact string) string {
+	host, _, err := net.SplitHostPort(contact)
 	if err != nil {
-		return netip.Addr{}, fmt.Errorf("contact point must be an IP literal without a port: %w", err)
+		return ""
 	}
-	if address.Zone() != "" {
-		return netip.Addr{}, errors.New("IPv6 zone identifiers are not supported")
-	}
-	return address.Unmap(), nil
+	return host
 }
 
-// SeedDigest computes an order-sensitive digest of canonical endpoint strings.
-func SeedDigest(seeds []netip.AddrPort) (string, error) {
-	canonical := make([]string, len(seeds))
+// canonicalContactPointHost returns the host of a canonical contact point, or an error.
+func canonicalContactPointHost(contact string) (string, error) {
+	host, port, err := net.SplitHostPort(contact)
+	if err != nil || port != cqlPort {
+		return "", errors.New("contact point is not a canonical CQL endpoint")
+	}
+	canonicalHost, err := api.CanonicalLegacyRFSeedHost(host)
+	if err != nil || canonicalHost != host || net.JoinHostPort(host, port) != contact {
+		return "", errors.New("contact point is not a canonical CQL endpoint")
+	}
+	return host, nil
+}
+
+// SeedDigest computes an order-sensitive digest of canonical contact points.
+func SeedDigest(seeds []string) (string, error) {
 	for index, seed := range seeds {
-		if !seed.IsValid() || seed.Addr().Zone() != "" || seed.Port() != defaultCQLPort {
+		if _, err := canonicalContactPointHost(seed); err != nil {
 			return "", fmt.Errorf("seed %d is not a canonical CQL endpoint", index)
 		}
-		canonical[index] = netip.AddrPortFrom(seed.Addr().Unmap(), defaultCQLPort).String()
 	}
-	encoded, err := json.Marshal(canonical)
+	encoded, err := json.Marshal(append([]string{}, seeds...))
 	if err != nil {
 		return "", fmt.Errorf("encode ordered seeds: %w", err)
 	}

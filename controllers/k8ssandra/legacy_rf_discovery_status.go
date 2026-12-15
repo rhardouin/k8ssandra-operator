@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/netip"
 	"reflect"
 	"slices"
 
@@ -221,12 +220,12 @@ func legacyRFResultReplicationMatchesSnapshot(
 		reflect.DeepEqual(result.SystemDistributed.Replication, snapshot.SystemDistributed)
 }
 
-func equalAcceptedSeedAddresses(endpoints []netip.AddrPort, addresses []string) bool {
-	if len(endpoints) != len(addresses) {
+func equalAcceptedSeedAddresses(contacts []string, addresses []string) bool {
+	if len(contacts) != len(addresses) {
 		return false
 	}
-	for index := range endpoints {
-		if endpoints[index].Addr().String() != addresses[index] {
+	for index := range contacts {
+		if discovery.ContactPointHost(contacts[index]) != addresses[index] {
 			return false
 		}
 	}

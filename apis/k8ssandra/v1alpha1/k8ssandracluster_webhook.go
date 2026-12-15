@@ -333,15 +333,33 @@ func validateLegacyRFSecretReference(reference *corev1.LocalObjectReference, fie
 
 func validateLegacyRFSeeds(seeds []string) error {
 	for index, seed := range seeds {
-		if seed == "" || strings.TrimSpace(seed) != seed {
-			return fmt.Errorf("additionalSeeds[%d] must be an IP literal without whitespace or a port", index)
-		}
-		address, err := netip.ParseAddr(seed)
-		if err != nil || address.Zone() != "" {
-			return fmt.Errorf("additionalSeeds[%d] must be an IP literal without a port or zone", index)
+		if _, err := CanonicalLegacyRFSeedHost(seed); err != nil {
+			return fmt.Errorf("additionalSeeds[%d] %s", index, err.Error())
 		}
 	}
 	return nil
+}
+
+// CanonicalLegacyRFSeedHost returns the canonical host of an enrolled additionalSeeds entry: an IP
+// literal without port or zone (IPv4-mapped IPv6 unmapped), or a lower-cased DNS-1123 hostname.
+// A hostname whose last label is numeric is rejected so that it can never be read as an IP address.
+func CanonicalLegacyRFSeedHost(seed string) (string, error) {
+	const invalid = "must be an IP literal or a DNS hostname, without whitespace, port or zone"
+	if seed == "" || strings.TrimSpace(seed) != seed {
+		return "", errors.New(invalid)
+	}
+	if address, err := netip.ParseAddr(seed); err == nil {
+		if address.Zone() != "" {
+			return "", errors.New(invalid)
+		}
+		return address.Unmap().String(), nil
+	}
+	host := strings.ToLower(seed)
+	labels := strings.Split(host, ".")
+	if len(validation.IsDNS1123Subdomain(host)) > 0 || strings.Trim(labels[len(labels)-1], "0123456789") == "" {
+		return "", errors.New(invalid)
+	}
+	return host, nil
 }
 
 func validateUpdateNumTokens(

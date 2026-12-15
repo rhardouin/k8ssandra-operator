@@ -817,7 +817,7 @@ func legacyRFSnapshotFromResult(cluster *api.K8ssandraCluster, attempt discovery
 	}
 	acceptedSeeds := make([]string, len(attempt.OrderedSeeds))
 	for index, seed := range attempt.OrderedSeeds {
-		acceptedSeeds[index] = seed.Addr().String()
+		acceptedSeeds[index] = discovery.ContactPointHost(seed)
 	}
 	snapshot := &api.LegacyRFSnapshot{ClusterUID: string(cluster.UID), AcceptedGeneration: cluster.Generation, MarkerVersion: attempt.MarkerVersion, ProtocolVersion: attempt.ProtocolVersion, AcceptedSeeds: acceptedSeeds, AcceptedSeedDigest: attempt.SeedDigest, AuthoritativeEndpoint: authority.Endpoint.String(), AttemptTrace: toAPIAttemptTrace(discovered.AttemptTrace), ExpectedClusterName: authority.ClusterName, ServerType: api.ServerDistributionCassandra, SourceVersion: authority.SourceVersion, Partitioner: authority.Partitioner, IdentityFingerprint: authority.Fingerprints.Identity, TopologyFingerprint: authority.Fingerprints.Topology, SchemaFingerprint: authority.Fingerprints.Schema, ObservedExternalDCs: authority.ObservedExternalDCs, Replication: api.LegacySystemKeyspaceReplication{SystemAuth: authority.Replication.SystemAuth.Replication, SystemTraces: authority.Replication.SystemTraces.Replication, SystemDistributed: authority.Replication.SystemDistributed.Replication}, SecretBindings: toAPISecretBindings(attempt.Connection.SecretBindings), DiscoveryLocation: plan.ManagedLocations[0], AcceptedManagedLocations: plan.ManagedLocations, WorkerImageDigest: attempt.WorkerImageDigest, AcceptedAt: metav1.NewTime(acceptedAt)}
 	snapshot.Hash, err = LegacyRFSnapshotHash(snapshot)
@@ -831,7 +831,7 @@ func toAPIAttemptTrace(trace []discovery.EndpointAttemptSummary) []api.LegacyRFE
 	converted := make([]api.LegacyRFEndpointAttemptSummary, len(trace))
 	for index, summary := range trace {
 		converted[index] = api.LegacyRFEndpointAttemptSummary{AttemptIndex: summary.AttemptIndex,
-			Endpoint: summary.Endpoint.String(), Outcome: api.LegacyRFEndpointAttemptOutcome(summary.Outcome), Reason: summary.Reason}
+			Endpoint: summary.Endpoint, Outcome: api.LegacyRFEndpointAttemptOutcome(summary.Outcome), Reason: summary.Reason}
 	}
 	return converted
 }

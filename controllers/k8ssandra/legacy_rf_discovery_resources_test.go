@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/netip"
 	"strings"
 	"testing"
 
@@ -152,8 +151,7 @@ func TestBuildLegacyRFAttemptResourcesNormalizesEmptyCopiedSecretData(t *testing
 
 func resourceTestAttempt(t *testing.T) discovery.Attempt {
 	t.Helper()
-	seeds := []netip.AddrPort{netip.MustParseAddrPort("192.0.2.2:9042"), netip.MustParseAddrPort("192.0.2.1:9042")}
-	_, digest, err := discovery.CanonicalizeSeeds([]string{"192.0.2.2", "192.0.2.1"})
+	seeds, digest, err := discovery.CanonicalizeSeeds([]string{"192.0.2.2", "192.0.2.1"})
 	require.NoError(t, err)
 	return discovery.Attempt{
 		ClusterUID: "uid-1", Generation: 7, MarkerVersion: api.LegacyRFDiscoveryMarkerVersion,

@@ -329,13 +329,13 @@ func TestAcceptedCleanupRemovesCredentialsAndSupportResourcesWithoutLosingAuthor
 	cluster := safetyCluster()
 	cluster.UID = types.UID(attempt.ClusterUID)
 	cluster.Generation = attempt.Generation
-	cluster.Spec.Cassandra.AdditionalSeeds = []string{attempt.OrderedSeeds[0].Addr().String(), attempt.OrderedSeeds[1].Addr().String()}
+	cluster.Spec.Cassandra.AdditionalSeeds = []string{discovery.ContactPointHost(attempt.OrderedSeeds[0]), discovery.ContactPointHost(attempt.OrderedSeeds[1])}
 	snapshot := planSnapshot()
 	snapshot.ClusterUID = attempt.ClusterUID
 	snapshot.AcceptedGeneration = attempt.Generation
 	snapshot.MarkerVersion = attempt.MarkerVersion
 	snapshot.ProtocolVersion = attempt.ProtocolVersion
-	snapshot.AcceptedSeeds = []string{attempt.OrderedSeeds[0].Addr().String(), attempt.OrderedSeeds[1].Addr().String()}
+	snapshot.AcceptedSeeds = []string{discovery.ContactPointHost(attempt.OrderedSeeds[0]), discovery.ContactPointHost(attempt.OrderedSeeds[1])}
 	snapshot.AcceptedSeedDigest = attempt.SeedDigest
 	snapshot.SecretBindings = toAPISecretBindings(attempt.Connection.SecretBindings)
 	snapshot.WorkerImageDigest = attempt.WorkerImageDigest
@@ -391,7 +391,7 @@ func signedAttemptResult(t *testing.T, attempt discovery.Attempt, key []byte) []
 		MarkerVersion: attempt.MarkerVersion, ProtocolVersion: attempt.ProtocolVersion, AttemptID: attempt.AttemptID,
 		OrderedSeeds: attempt.OrderedSeeds, SeedDigest: attempt.SeedDigest, SecretBindings: attempt.Connection.SecretBindings,
 		WorkerImageDigest: attempt.WorkerImageDigest,
-		Authoritative:     &discovery.AuthoritativeCandidate{AttemptID: attempt.AttemptID, AttemptIndex: 0, Endpoint: attempt.OrderedSeeds[0]},
+		Authoritative:     &discovery.AuthoritativeCandidate{AttemptID: attempt.AttemptID, AttemptIndex: 0, Endpoint: netip.MustParseAddrPort(attempt.OrderedSeeds[0])},
 		AttemptTrace: append([]discovery.EndpointAttemptSummary{
 			{AttemptIndex: 0, Endpoint: attempt.OrderedSeeds[0], Outcome: discovery.EndpointAttemptAccepted},
 		}, skippedAttemptTrace(attempt.OrderedSeeds[1:], 1)...),
@@ -401,7 +401,7 @@ func signedAttemptResult(t *testing.T, attempt discovery.Attempt, key []byte) []
 	return body
 }
 
-func skippedAttemptTrace(endpoints []netip.AddrPort, offset int) []discovery.EndpointAttemptSummary {
+func skippedAttemptTrace(endpoints []string, offset int) []discovery.EndpointAttemptSummary {
 	trace := make([]discovery.EndpointAttemptSummary, len(endpoints))
 	for index, endpoint := range endpoints {
 		trace[index] = discovery.EndpointAttemptSummary{AttemptIndex: offset + index, Endpoint: endpoint, Outcome: discovery.EndpointAttemptSkipped}

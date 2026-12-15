@@ -21,14 +21,16 @@ type fakeCQLFactory struct {
 	sessions []*fakeCQLSession
 	err      error
 	calls    []netip.AddrPort
+	options  []CQLObserverOptions
 }
 
 func (factory *fakeCQLFactory) Open(
 	_ context.Context,
 	endpoint netip.AddrPort,
-	_ CQLObserverOptions,
+	options CQLObserverOptions,
 ) (cqlSession, error) {
 	factory.calls = append(factory.calls, endpoint)
+	factory.options = append(factory.options, options)
 	if factory.err != nil {
 		return nil, factory.err
 	}
@@ -231,10 +233,10 @@ func TestCQLObserverOpensAndClosesFreshSessionsLazilyAcrossFallback(t *testing.T
 	factory := &fakeCQLFactory{sessions: []*fakeCQLSession{first, second, third}}
 	observer, err := newCQLObserver(validCQLObserverOptions(), factory)
 	require.NoError(t, err)
-	worker, err := NewWorker(observer, fixedClock{now: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)}, time.Minute)
+	worker, err := NewWorker(observer, nil, fixedClock{now: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)}, time.Minute)
 	require.NoError(t, err)
 	attempt := validAttempt(t)
-	attempt.OrderedSeeds = []netip.AddrPort{firstEndpoint, secondEndpoint, thirdEndpoint}
+	attempt.OrderedSeeds = []string{firstEndpoint.String(), secondEndpoint.String(), thirdEndpoint.String()}
 	attempt.SeedDigest, err = SeedDigest(attempt.OrderedSeeds)
 	require.NoError(t, err)
 

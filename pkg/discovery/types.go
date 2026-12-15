@@ -14,6 +14,10 @@ const (
 	MaximumAttemptTraceEntries int    = 256
 	// MaximumTopologyHosts bounds system.peers_v2 accumulation per source observation.
 	MaximumTopologyHosts int = 4096
+	// MaximumResolvedAddresses bounds the endpoint-pinned attempts made for one hostname contact point.
+	MaximumResolvedAddresses int = 16
+
+	cqlPort = "9042"
 )
 
 // SecretBinding identifies source Secret metadata without containing Secret data.
@@ -40,19 +44,22 @@ type Connection struct {
 	ExpectedClusterName string            `json:"expectedClusterName"`
 	SecretBindings      []SecretBinding   `json:"secretBindings,omitempty"`
 	ManagedLocations    []ManagedLocation `json:"managedLocations"`
+	// ServerName is the TLS server name of one endpoint attempt: the hostname of a hostname
+	// contact point, empty for an IP contact point. The worker sets it; it is never serialized.
+	ServerName string `json:"-"`
 }
 
 // Attempt binds a worker invocation to one immutable controller request.
 type Attempt struct {
-	ClusterUID        string           `json:"clusterUID"`
-	Generation        int64            `json:"generation"`
-	MarkerVersion     string           `json:"markerVersion"`
-	ProtocolVersion   string           `json:"protocolVersion"`
-	AttemptID         string           `json:"attemptID"`
-	OrderedSeeds      []netip.AddrPort `json:"orderedSeeds"`
-	SeedDigest        string           `json:"seedDigest"`
-	WorkerImageDigest string           `json:"workerImageDigest"`
-	Connection        Connection       `json:"connection"`
+	ClusterUID        string     `json:"clusterUID"`
+	Generation        int64      `json:"generation"`
+	MarkerVersion     string     `json:"markerVersion"`
+	ProtocolVersion   string     `json:"protocolVersion"`
+	AttemptID         string     `json:"attemptID"`
+	OrderedSeeds      []string   `json:"orderedSeeds"`
+	SeedDigest        string     `json:"seedDigest"`
+	WorkerImageDigest string     `json:"workerImageDigest"`
+	Connection        Connection `json:"connection"`
 }
 
 // TopologyHost is one host in the endpoint's observable topology.
@@ -117,7 +124,7 @@ type AuthoritativeCandidate struct {
 // endpointAttemptFailure records one sanitized failed fallback attempt.
 type endpointAttemptFailure struct {
 	AttemptIndex int                         `json:"attemptIndex"`
-	Endpoint     netip.AddrPort              `json:"endpoint"`
+	Endpoint     string                      `json:"endpoint"`
 	Reason       api.LegacyRFDiscoveryReason `json:"reason"`
 }
 
@@ -131,9 +138,10 @@ const (
 )
 
 // EndpointAttemptSummary records only bounded endpoint identity and public outcome provenance.
+// Endpoint is the canonical contact point of the attempt.
 type EndpointAttemptSummary struct {
 	AttemptIndex int                         `json:"attemptIndex"`
-	Endpoint     netip.AddrPort              `json:"endpoint"`
+	Endpoint     string                      `json:"endpoint"`
 	Outcome      EndpointAttemptOutcome      `json:"outcome"`
 	Reason       api.LegacyRFDiscoveryReason `json:"reason,omitempty"`
 }
@@ -149,6 +157,11 @@ type WorkerResult struct {
 // Implementations must open a fresh session, issue only reads, and close it before return.
 type EndpointObserver interface {
 	DiscoverCandidate(context.Context, netip.AddrPort, Connection) (Candidate, error)
+}
+
+// Resolver resolves a hostname contact point at attempt time; *net.Resolver satisfies it.
+type Resolver interface {
+	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
 }
 
 // Clock supplies time for deterministic deadline construction.

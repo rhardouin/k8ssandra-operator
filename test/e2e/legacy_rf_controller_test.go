@@ -975,7 +975,7 @@ func releaseAuthority(attempt discovery.Attempt) *discovery.AuthoritativeCandida
 		SystemDistributed: discovery.KeyspaceObservation{Present: true, Strategy: "NetworkTopologyStrategy", Replication: map[string]int32{"legacy-a": 2}},
 	}
 	return &discovery.AuthoritativeCandidate{AttemptID: attempt.AttemptID, AttemptIndex: 0,
-		Endpoint: attempt.OrderedSeeds[0], ClusterName: "legacy", SourceVersion: "4.1.9",
+		Endpoint: netip.MustParseAddrPort(attempt.OrderedSeeds[0]), ClusterName: "legacy", SourceVersion: "4.1.9",
 		Partitioner: "Murmur3Partitioner", ObservedExternalDCs: []string{"legacy-a"},
 		Fingerprints: discovery.CandidateFingerprints{Identity: "identity", Topology: "topology", Schema: "schema"},
 		Replication:  replication}
@@ -989,8 +989,8 @@ func releaseSnapshot(t *testing.T, cluster *api.K8ssandraCluster, attempt discov
 		AcceptedSeeds: []string{"192.0.2.10", "192.0.2.11"}, AcceptedSeedDigest: attempt.SeedDigest,
 		AuthoritativeEndpoint: authority.Endpoint.String(), ExpectedClusterName: "legacy",
 		AttemptTrace: []api.LegacyRFEndpointAttemptSummary{
-			{AttemptIndex: 0, Endpoint: attempt.OrderedSeeds[0].String(), Outcome: api.LegacyRFEndpointAttemptAccepted},
-			{AttemptIndex: 1, Endpoint: attempt.OrderedSeeds[1].String(), Outcome: api.LegacyRFEndpointAttemptSkipped},
+			{AttemptIndex: 0, Endpoint: attempt.OrderedSeeds[0], Outcome: api.LegacyRFEndpointAttemptAccepted},
+			{AttemptIndex: 1, Endpoint: attempt.OrderedSeeds[1], Outcome: api.LegacyRFEndpointAttemptSkipped},
 		},
 		ServerType: api.ServerDistributionCassandra, SourceVersion: authority.SourceVersion, Partitioner: authority.Partitioner,
 		IdentityFingerprint: "identity", TopologyFingerprint: "topology", SchemaFingerprint: "schema",
@@ -1028,7 +1028,7 @@ func releaseProtocolFixture(t *testing.T) (discovery.Attempt, discovery.Discover
 func expectedReleaseResult(attempt discovery.Attempt) discovery.ExpectedResult {
 	return discovery.ExpectedResult{SchemaVersion: attempt.ProtocolVersion, ClusterUID: attempt.ClusterUID,
 		Generation: attempt.Generation, MarkerVersion: attempt.MarkerVersion, ProtocolVersion: attempt.ProtocolVersion,
-		AttemptID: attempt.AttemptID, OrderedSeeds: append([]netip.AddrPort(nil), attempt.OrderedSeeds...),
+		AttemptID: attempt.AttemptID, OrderedSeeds: append([]string(nil), attempt.OrderedSeeds...),
 		SeedDigest: attempt.SeedDigest, SecretBindings: releaseBindings(), WorkerImageDigest: releaseWorkerDigest,
 		MaximumBytes: api.LegacyRFDiscoveryMaxResultBytes}
 }

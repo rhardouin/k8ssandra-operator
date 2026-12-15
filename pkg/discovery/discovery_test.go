@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net"
 	"net/netip"
 	"strings"
 	"testing"
@@ -23,18 +24,20 @@ type observerReply struct {
 }
 
 type recordingObserver struct {
-	replies []observerReply
-	calls   []netip.AddrPort
-	active  int
-	maxOpen int
+	replies     []observerReply
+	calls       []netip.AddrPort
+	serverNames []string
+	active      int
+	maxOpen     int
 }
 
 func (observer *recordingObserver) DiscoverCandidate(
 	ctx context.Context,
 	endpoint netip.AddrPort,
-	_ Connection,
+	connection Connection,
 ) (Candidate, error) {
 	observer.calls = append(observer.calls, endpoint)
+	observer.serverNames = append(observer.serverNames, connection.ServerName)
 	observer.active++
 	if observer.active > observer.maxOpen {
 		observer.maxOpen = observer.active
@@ -57,9 +60,12 @@ func TestCanonicalizeSeeds(t *testing.T) {
 		{name: "IPv4 and IPv6 preserve order", raw: []string{"192.0.2.1", "2001:db8::1"}, want: []string{"192.0.2.1:9042", "[2001:db8::1]:9042"}},
 		{name: "mapped IPv4 deduplicates by first occurrence", raw: []string{"::ffff:192.0.2.1", "192.0.2.1", "192.0.2.2"}, want: []string{"192.0.2.1:9042", "192.0.2.2:9042"}},
 		{name: "empty list", raw: nil, wantErr: "at least one"},
-		{name: "empty", raw: []string{""}, wantErr: "empty or contain whitespace"},
+		{name: "hostnames are lower-cased and deduplicated in spec order", raw: []string{"Seed.Example.Test", "192.0.2.1", "seed.example.test", "seed2"}, want: []string{"seed.example.test:9042", "192.0.2.1:9042", "seed2:9042"}},
+		{name: "empty", raw: []string{""}, wantErr: "IP literal or a DNS hostname"},
 		{name: "whitespace", raw: []string{" 192.0.2.1"}, wantErr: "whitespace"},
-		{name: "FQDN", raw: []string{"seed.example.test"}, wantErr: "IP literal"},
+		{name: "hostname with trailing dot", raw: []string{"seed.example.test."}, wantErr: "IP literal or a DNS hostname"},
+		{name: "hostname with port", raw: []string{"seed.example.test:9042"}, wantErr: "IP literal or a DNS hostname"},
+		{name: "numeric name that is not an IP literal", raw: []string{"192.0.2.01"}, wantErr: "IP literal or a DNS hostname"},
 		{name: "port", raw: []string{"192.0.2.1:9042"}, wantErr: "IP literal"},
 		{name: "zone", raw: []string{"fe80::1%eth0"}, wantErr: "zone"},
 	}
@@ -73,11 +79,7 @@ func TestCanonicalizeSeeds(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			actual := make([]string, len(seeds))
-			for index := range seeds {
-				actual[index] = seeds[index].String()
-			}
-			require.Equal(t, test.want, actual)
+			require.Equal(t, test.want, seeds)
 			require.Len(t, digest, 64)
 		})
 	}
@@ -89,14 +91,21 @@ func TestCanonicalizeSeeds(t *testing.T) {
 	require.NotEqual(t, first, reordered, "seed digest must be order-sensitive")
 }
 
+func TestSeedDigestKeepsIPOnlyDigestsStable(t *testing.T) {
+	// Digest computed by the IP-only implementation (d58ea9c4) for the same list: accepted
+	// snapshots of IP-only clusters must keep validating.
+	_, digest, err := CanonicalizeSeeds([]string{"192.0.2.1", "2001:db8::1", "::ffff:192.0.2.3"})
+	require.NoError(t, err)
+	require.Equal(t, "eee7c40e7044111bd0279fe917ad9b344a4d4ab751da50d92e0db7f3880f2c48", digest)
+}
+
 func TestSeedDigestRejectsNonCanonicalEndpoints(t *testing.T) {
-	tests := []netip.AddrPort{
-		{},
-		netip.MustParseAddrPort("192.0.2.1:9043"),
-		netip.AddrPortFrom(netip.MustParseAddr("fe80::1%eth0"), 9042),
+	tests := []string{
+		"", "192.0.2.1", "192.0.2.1:9043", "[fe80::1%eth0]:9042", "[::ffff:192.0.2.1]:9042",
+		"Seed.Example.Test:9042", "seed.example.test.:9042", "seed.example.test",
 	}
 	for _, seed := range tests {
-		_, err := SeedDigest([]netip.AddrPort{seed})
+		_, err := SeedDigest([]string{seed})
 		require.Error(t, err)
 	}
 }
@@ -214,7 +223,7 @@ func TestResultEnvelopeRoundTripAndRejections(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			want := expected
-			want.OrderedSeeds = append([]netip.AddrPort(nil), expected.OrderedSeeds...)
+			want.OrderedSeeds = append([]string(nil), expected.OrderedSeeds...)
 			want.SecretBindings = append([]SecretBinding(nil), expected.SecretBindings...)
 			if test.mutate != nil {
 				test.mutate(&want)
@@ -247,18 +256,18 @@ func TestNewWorkerRejectsInvalidDependenciesAndBounds(t *testing.T) {
 		{observer: validObserver, clock: validClock},
 	}
 	for _, test := range tests {
-		_, err := NewWorker(test.observer, test.clock, test.timeout)
+		_, err := NewWorker(test.observer, nil, test.clock, test.timeout)
 		require.Error(t, err)
 	}
 }
 
 func TestWorkerEnforcesSharedSeedLimit(t *testing.T) {
-	worker, err := NewWorker(&recordingObserver{}, fixedClock{now: time.Now()}, time.Minute)
+	worker, err := NewWorker(&recordingObserver{}, nil, fixedClock{now: time.Now()}, time.Minute)
 	require.NoError(t, err)
 	attempt := validAttempt(t)
-	seeds := make([]netip.AddrPort, api.LegacyRFDiscoveryMaxSeeds+1)
+	seeds := make([]string, api.LegacyRFDiscoveryMaxSeeds+1)
 	for index := range seeds {
-		seeds[index] = netip.AddrPortFrom(netip.AddrFrom4([4]byte{192, 0, 2, byte(index + 1)}), defaultCQLPort)
+		seeds[index] = netip.AddrPortFrom(netip.AddrFrom4([4]byte{192, 0, 2, byte(index + 1)}), defaultCQLPort).String()
 	}
 
 	attempt.OrderedSeeds = seeds[:api.LegacyRFDiscoveryMaxSeeds]
@@ -306,7 +315,7 @@ func TestWorkerOrderedFallbackAuthority(t *testing.T) {
 			require.Equal(t, 1, observer.maxOpen, "only one endpoint session may be active")
 			require.Zero(t, observer.active, "the active endpoint call must always close")
 			for index, endpoint := range observer.calls {
-				require.Equal(t, attempt.OrderedSeeds[index], endpoint, "each query must stay pinned to its attempted endpoint")
+				require.Equal(t, attempt.OrderedSeeds[index], endpoint.String(), "each query must stay pinned to its attempted endpoint")
 			}
 			actualFailures := make([]api.LegacyRFDiscoveryReason, 0, len(result.AttemptTrace))
 			for _, summary := range result.AttemptTrace {
@@ -329,7 +338,7 @@ func TestWorkerOrderedFallbackAuthority(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, result.Authoritative)
 			require.Equal(t, test.wantCalls-1, result.Authoritative.AttemptIndex)
-			require.Equal(t, attempt.OrderedSeeds[test.wantCalls-1], result.Authoritative.Endpoint)
+			require.Equal(t, attempt.OrderedSeeds[test.wantCalls-1], result.Authoritative.Endpoint.String())
 			require.Equal(t, test.wantRF, result.Authoritative.Replication.SystemAuth.Replication["legacy-b"])
 		})
 	}
@@ -428,7 +437,7 @@ func TestWorkerRejectsInvalidAttemptsAndHonorsCancellation(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	require.Empty(t, observer.calls)
 
-	pastWorker, err := NewWorker(observer, fixedClock{now: time.Unix(0, 0)}, time.Second)
+	pastWorker, err := NewWorker(observer, nil, fixedClock{now: time.Unix(0, 0)}, time.Second)
 	require.NoError(t, err)
 	deadlineAttempt := validAttempt(t)
 	deadlineResult, err := pastWorker.Discover(context.Background(), deadlineAttempt)
@@ -454,7 +463,7 @@ func validAttempt(t *testing.T) Attempt {
 }
 
 func newTestWorker(t *testing.T, observer EndpointObserver) *Worker {
-	worker, err := NewWorker(observer, fixedClock{now: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)}, time.Minute)
+	worker, err := NewWorker(observer, nil, fixedClock{now: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)}, time.Minute)
 	require.NoError(t, err)
 	return worker
 }
@@ -481,7 +490,7 @@ func validCandidate(version string, systemAuth map[string]int32) Candidate {
 
 func validProtocolResult(t *testing.T) (DiscoveryResult, ExpectedResult) {
 	attempt := validAttempt(t)
-	candidate, err := validateCandidate(attempt, 0, attempt.OrderedSeeds[0], validCandidate("4.0.0", map[string]int32{"legacy-a": 2, "legacy-b": 10}))
+	candidate, err := validateCandidate(attempt, 0, netip.MustParseAddrPort(attempt.OrderedSeeds[0]), validCandidate("4.0.0", map[string]int32{"legacy-a": 2, "legacy-b": 10}))
 	require.NoError(t, err)
 	bindings := []SecretBinding{{Purpose: "auth", SourceContext: "source", Namespace: "ns", Name: "credentials", Keys: []string{"username", "password"}, ResourceVersion: "7"}}
 	result := DiscoveryResult{
@@ -498,7 +507,7 @@ func validProtocolResult(t *testing.T) (DiscoveryResult, ExpectedResult) {
 	expected := ExpectedResult{
 		SchemaVersion: result.SchemaVersion, ClusterUID: result.ClusterUID, Generation: result.Generation,
 		MarkerVersion: result.MarkerVersion, ProtocolVersion: result.ProtocolVersion, AttemptID: result.AttemptID,
-		OrderedSeeds: append([]netip.AddrPort(nil), result.OrderedSeeds...), SeedDigest: result.SeedDigest,
+		OrderedSeeds: append([]string(nil), result.OrderedSeeds...), SeedDigest: result.SeedDigest,
 		SecretBindings: append([]SecretBinding(nil), bindings...), WorkerImageDigest: result.WorkerImageDigest,
 		MaximumBytes: api.LegacyRFDiscoveryMaxResultBytes,
 	}
@@ -534,7 +543,9 @@ func FuzzCanonicalizeSeeds(f *testing.F) {
 		seeds, _, err := CanonicalizeSeeds([]string{raw})
 		if err == nil {
 			require.Len(t, seeds, 1)
-			require.Equal(t, uint16(9042), seeds[0].Port())
+			host, err := canonicalContactPointHost(seeds[0])
+			require.NoError(t, err)
+			require.Equal(t, seeds[0], net.JoinHostPort(host, "9042"))
 		}
 	})
 }
