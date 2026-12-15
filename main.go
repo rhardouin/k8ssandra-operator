@@ -23,9 +23,9 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/cluster"
-	"time"
 
 	controlcontrollers "github.com/k8ssandra/k8ssandra-operator/controllers/control"
 
