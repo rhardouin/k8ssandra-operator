@@ -585,7 +585,11 @@ func copyLegacyRFSnapshot(snapshot *api.LegacyRFSnapshot) *api.LegacyRFSnapshot 
 	copy := *snapshot
 	copy.AcceptedSeeds = append([]string(nil), snapshot.AcceptedSeeds...)
 	copy.AttemptTrace = append([]api.LegacyRFEndpointAttemptSummary(nil), snapshot.AttemptTrace...)
-	copy.ObservedExternalDCs = append([]string(nil), snapshot.ObservedExternalDCs...)
+	if snapshot.ObservedExternalDCs != nil {
+		// Keep an empty list empty, not null: the CRD requires the field, and it is empty once
+		// the last legacy datacenter is retired.
+		copy.ObservedExternalDCs = append([]string{}, snapshot.ObservedExternalDCs...)
+	}
 	copy.SecretBindings = copyLegacyRFSecretBindings(snapshot.SecretBindings)
 	copy.AcceptedManagedLocations = append([]api.LegacyRFManagedLocation(nil), snapshot.AcceptedManagedLocations...)
 	copy.Replication.SystemAuth = copyRFMap(snapshot.Replication.SystemAuth)

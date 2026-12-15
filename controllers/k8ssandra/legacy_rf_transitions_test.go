@@ -512,3 +512,12 @@ func TestLegacyRFSnapshotRevisionFieldsKeepRevisionZeroHash(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, snapshot.Hash, revisedHash, "the revision fields are hashed once set")
 }
+
+func TestLegacyRFRetiringLastDatacenterKeepsRequiredFields(t *testing.T) {
+	snapshot := legacyRFTransitionCluster(t, map[string]int32{"legacy": 2}).Status.LegacyRFDiscovery.AcceptedSnapshot
+	retired := copyLegacyRFSnapshot(retireLegacyDatacenters(snapshot, []string{"legacy"}))
+	encoded, err := json.Marshal(retired)
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"observedExternalDatacenters":[]`)
+	require.Contains(t, string(encoded), `"systemAuth":{}`)
+}
