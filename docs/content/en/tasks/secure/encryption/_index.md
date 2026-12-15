@@ -329,7 +329,7 @@ spec:
       name: legacy-cql-tls
 ```
 
-Discovery verifies the certificate against the exact contacted IP and rejects configurations that disable certificate verification. Ensure the certificate contains that IP in its subject alternative names. A DNS-only certificate does not validate an IP-literal `additionalSeeds` entry.
+Discovery rejects configurations that disable certificate verification. For an IP-literal `additionalSeeds` entry, it verifies the certificate against that IP, so the certificate must contain the IP in its subject alternative names; a DNS-only certificate does not validate it. For a hostname entry, it verifies the certificate against the hostname, whichever resolved address it contacts.
 
 ### Kubernetes least privilege
 

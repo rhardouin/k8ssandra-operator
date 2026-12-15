@@ -73,7 +73,7 @@ The Retry column matches the controller's public failure contract. â€œAutomaticâ
 | `UnsupportedSourceVersion` | `Blocked` | No | Upgrade the legacy source to Apache Cassandra 4.0 or newer before migrating. |
 | `UnsupportedSecretsProvider` | `Blocked` or CREATE rejection | No | Set `spec.secretsProvider: internal`; external providers are unsupported for discovery. |
 | `DiscoveryTooLate` | `Blocked` | No | Managed Cassandra state already exists. Stop and use a reviewed rollback/recreation procedure; discovery cannot be started retroactively. |
-| `InvalidContactPoint` | `Blocked` or CREATE rejection | No | Use IP literals only, without ports, zones, or surrounding whitespace. |
+| `InvalidContactPoint` | `Blocked` or CREATE rejection | No | Use IP literals or DNS hostnames, without ports, zones, trailing dots, or surrounding whitespace. |
 | `JobSchedulingFailed` | `Blocked` | Automatic | Inspect data-plane scheduling Events, quota, admission policy, node selectors, and service-account availability. |
 | `WorkerImageUnavailable` | `Blocked` | Automatic | Restore the configured discovery worker image reference. |
 | `WorkerImagePullFailed` | `Blocked` | Automatic | Restore registry reachability and image-pull authorization in the discovery data plane. |

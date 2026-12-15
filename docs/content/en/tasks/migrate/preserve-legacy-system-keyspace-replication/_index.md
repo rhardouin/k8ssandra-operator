@@ -35,7 +35,7 @@ Enrolment is opt-in. Set the annotation `k8ssandra.io/legacy-rf-discovery-versio
 Before creating the migration resource:
 
 1. Confirm that all three keyspaces exist and use `NetworkTopologyStrategy`. Do not alter their current replication maps.
-2. Configure `spec.cassandra.additionalSeeds` with reachable source Cassandra IP addresses. These addresses provide connectivity; they do not define replication topology.
+2. Configure `spec.cassandra.additionalSeeds` with reachable source Cassandra contact points: IP addresses or DNS hostnames, without ports. These contact points provide connectivity; they do not define replication topology. Seeds are ordered fallbacks: discovery tries them in order and accepts the first complete, valid answer. The worker resolves a hostname when it runs and tries its addresses (at most 16) in sorted order, one at a time; a hostname that does not resolve counts as an unreachable contact point. Hostnames are stored lower-case, and the managed datacenters receive the hostnames, not the addresses they resolved to.
 3. If source CQL authentication is enabled, create a namespace-local Secret with non-empty `username` and `password` keys and reference it with `legacyCqlCredentialsSecretRef`.
 4. If source CQL TLS is enabled, create a namespace-local Secret containing `ca.crt`. When client certificates are required, also provide both `tls.crt` and `tls.key`, then reference it with `legacyCqlTLSSecretRef`.
 
@@ -47,7 +47,7 @@ spec:
   cassandra:
     additionalSeeds:
       - "192.0.2.10"
-      - "192.0.2.11"
+      - "cassandra-1.legacy.example.com"
     legacyCqlCredentialsSecretRef:
       name: legacy-cql-reader
     legacyCqlTLSSecretRef:
