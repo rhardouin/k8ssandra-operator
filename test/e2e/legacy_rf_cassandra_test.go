@@ -42,6 +42,8 @@ type legacyRFCassandraScenario struct {
 	Version    string
 	Annotation bool
 	SourceAuth bool
+	// Retire runs the legacy datacenter retirement, the release and the swap to stock.
+	Retire bool
 }
 
 type legacyRFSource struct {
@@ -83,13 +85,13 @@ func waitForLegacyRFCassandraDatacenterWebhook(
 
 func legacyRFCassandra40(t *testing.T, ctx context.Context, namespace string, f *framework.E2eFramework) {
 	runLegacyRFCassandraLifecycle(t, ctx, namespace, f, legacyRFCassandraScenario{
-		Name: "LegacyRFDiscoveryFrom4.0Cluster", Fixture: "legacy-rf-discovery-4.0", Version: "4.0.17", SourceAuth: true,
+		Name: "LegacyRFDiscoveryFrom4.0Cluster", Fixture: "legacy-rf-discovery-4.0", Version: "4.0.17", SourceAuth: true, Retire: true,
 	})
 }
 
 func legacyRFCassandra41(t *testing.T, ctx context.Context, namespace string, f *framework.E2eFramework) {
 	runLegacyRFCassandraLifecycle(t, ctx, namespace, f, legacyRFCassandraScenario{
-		Name: "LegacyRFDiscoveryFrom4.1Cluster", Fixture: "legacy-rf-discovery-4.1", Version: "4.1.9", Annotation: true,
+		Name: "LegacyRFDiscoveryFrom4.1Cluster", Fixture: "legacy-rf-discovery-4.1", Version: "4.1.9", Annotation: true, Retire: true,
 	})
 }
 
@@ -142,6 +144,9 @@ func runLegacyRFCassandraLifecycle(
 	assertLegacyRFSourceRowsAfterBootstrap(t, ctx, namespace, f, source, cluster, evidence)
 	runLegacyRFPostReadySchema(t, ctx, namespace, f, source, cluster, evidence)
 	collectLegacyRFLiveEvidence(t, ctx, namespace, f, accepted, evidence)
+	if scenario.Retire {
+		runLegacyRFRetirementAndRelease(t, ctx, namespace, f, source, cluster, scenario, evidence)
+	}
 }
 
 func waitForLegacyRFPreAcceptanceJob(
@@ -440,12 +445,19 @@ func loadLegacyRFTarget(
 	cluster.Spec.Cassandra.Datacenters[0].Meta.Name = "target-" + suffix
 	cluster.Spec.Cassandra.Datacenters[0].K8sContext = dataPlane
 	disableLegacyRFHostNetwork(cluster)
+	// The legacy pods share the node pool: soft anti-affinity lets the target run on a single-node
+	// cluster too. It requires explicit resources.
+	cluster.Spec.Cassandra.SoftPodAntiAffinity = ptr.To(true)
+	cluster.Spec.Cassandra.Resources = &corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("1Gi")},
+		Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("1Gi")},
+	}
 	cluster.Spec.Auth = ptr.To(source.Auth)
 	if source.Auth {
 		cluster.Spec.Cassandra.LegacyCqlCredentialsSecretRef = &corev1.LocalObjectReference{Name: source.CredentialSecret}
 	}
 	if scenario.Annotation {
-		cluster.Annotations = map[string]string{api.InitialSystemReplicationAnnotation: `{"sentinel":99}`}
+		metav1.SetMetaDataAnnotation(&cluster.ObjectMeta, api.InitialSystemReplicationAnnotation, `{"sentinel":99}`)
 	}
 	return cluster
 }
