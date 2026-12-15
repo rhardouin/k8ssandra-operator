@@ -456,9 +456,6 @@ func loadLegacyRFTarget(
 	if source.Auth {
 		cluster.Spec.Cassandra.LegacyCqlCredentialsSecretRef = &corev1.LocalObjectReference{Name: source.CredentialSecret}
 	}
-	if scenario.Annotation {
-		metav1.SetMetaDataAnnotation(&cluster.ObjectMeta, api.InitialSystemReplicationAnnotation, `{"sentinel":99}`)
-	}
 	return cluster
 }
 
@@ -515,14 +512,14 @@ func assertLegacyRFBootstrapInput(
 	dcName := cluster.Spec.Cassandra.Datacenters[0].Meta.Name
 	dc := &cassdcapi.CassandraDatacenter{}
 	require.NoError(t, f.Get(ctx, framework.NewClusterKey(f.DataPlaneContexts[0], namespace, dcName), dc))
-	config := string(dc.Spec.Config)
-	require.NotContains(t, config, "sentinel")
-	require.NotContains(t, config, "cassandra.system_distributed_replication")
-	if annotationPresent {
-		current := &api.K8ssandraCluster{}
-		require.NoError(t, f.Client.Get(ctx, client.ObjectKeyFromObject(cluster), current))
-		require.Equal(t, `{"sentinel":99}`, current.Annotations[api.InitialSystemReplicationAnnotation])
-	}
+	// Like stock, the first datacenter carries the initial system replication option. It only
+	// applies to system keyspaces Cassandra creates; the legacy ones are checked unchanged below.
+	expected := fmt.Sprintf("-Dcassandra.system_distributed_replication=%s:1", dc.DatacenterName())
+	require.Contains(t, string(dc.Spec.Config), expected)
+	current := &api.K8ssandraCluster{}
+	require.NoError(t, f.Client.Get(ctx, client.ObjectKeyFromObject(cluster), current))
+	require.JSONEq(t, fmt.Sprintf(`{%q:1}`, dc.DatacenterName()), current.Annotations[api.InitialSystemReplicationAnnotation])
+	_ = annotationPresent
 }
 
 func assertLegacyRFAcceptedSnapshot(

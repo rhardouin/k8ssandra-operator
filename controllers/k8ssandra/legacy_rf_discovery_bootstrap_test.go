@@ -3,7 +3,6 @@ package k8ssandra
 import (
 	"context"
 	"net/netip"
-	"strings"
 	"testing"
 	"time"
 
@@ -19,16 +18,16 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
-func TestMarkedLegacyRFFlatAnnotationDoesNotSupplyInitialReplication(t *testing.T) {
+func TestMarkedLegacyRFUsesStoredInitialReplicationLikeStock(t *testing.T) {
 	cluster := markedLegacyRFSchemaCluster()
-	cluster.Annotations[api.InitialSystemReplicationAnnotation] = `{"sentinel":99}`
+	cluster.Annotations[api.InitialSystemReplicationAnnotation] = `{"dc1":1}`
 	reconciler := &K8ssandraClusterReconciler{}
 
 	replication, err := reconciler.checkInitialSystemReplication(context.Background(), cluster, logr.Discard())
 
 	require.NoError(t, err)
-	require.Nil(t, replication)
-	require.Equal(t, `{"sentinel":99}`, cluster.Annotations[api.InitialSystemReplicationAnnotation])
+	require.Equal(t, map[string]int{"dc1": 1}, map[string]int(replication))
+	require.Equal(t, `{"dc1":1}`, cluster.Annotations[api.InitialSystemReplicationAnnotation])
 }
 
 func TestLegacyRFAttemptTracePersistsAndIsBoundToAcceptedSnapshot(t *testing.T) {
@@ -121,10 +120,10 @@ func TestLegacyRFSecretBindingComparisonIsCanonicalAndStrict(t *testing.T) {
 	}), "secret or TLS binding changed")
 }
 
-func TestMarkedLegacyRFFlatAnnotationDoesNotEnterBootstrapProperties(t *testing.T) {
+func TestMarkedLegacyRFInitialReplicationEntersBootstrapPropertiesLikeStock(t *testing.T) {
 	cluster := markedLegacyRFSchemaCluster()
 	cluster.Namespace = "control"
-	cluster.Annotations[api.InitialSystemReplicationAnnotation] = `{"sentinel":99}`
+	cluster.Annotations[api.InitialSystemReplicationAnnotation] = `{"dc1":1}`
 	storageClass := "test"
 	cluster.Spec.Cassandra.Datacenters[0].StorageConfig = &cassdcapi.StorageConfig{
 		CassandraDataVolumeClaimSpec: &corev1.PersistentVolumeClaimSpec{StorageClassName: &storageClass},
@@ -137,13 +136,12 @@ func TestMarkedLegacyRFFlatAnnotationDoesNotEnterBootstrapProperties(t *testing.
 		ClientCache:      clientcache.New(localClient, localClient, scheme),
 	}
 
-	configs, err := reconciler.createDatacenterConfigs(context.Background(), cluster, logr.Discard(), map[string]int{"sentinel": 99})
+	configs, err := reconciler.createDatacenterConfigs(context.Background(), cluster, logr.Discard(), map[string]int{"dc1": 1})
 
 	require.NoError(t, err)
 	require.Len(t, configs, 1)
-	for _, option := range configs[0].CassandraConfig.JvmOptions.AdditionalOptions {
-		require.False(t, strings.HasPrefix(option, "-Dcassandra.system_distributed_replication="), option)
-	}
+	require.Contains(t, configs[0].CassandraConfig.JvmOptions.AdditionalOptions,
+		"-Dcassandra.system_distributed_replication=dc1:1")
 	_, found := cluster.Annotations[api.InitialSystemReplicationAnnotation]
 	require.True(t, found, "marked reconciliation must not delete or rewrite user metadata")
 }

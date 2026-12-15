@@ -354,9 +354,8 @@ func TestLegacyRFReleaseWhenNoLegacyDatacenterRemains(t *testing.T) {
 	require.Equal(t, "LegacyRFReleased", legacyRFSchemaCondition(persisted).Reason)
 	require.Equal(t, corev1.ConditionTrue, legacyRFSchemaCondition(persisted).Status)
 	require.Equal(t, cluster.Status.LegacyRFDiscovery.SnapshotHash, persisted.Status.LegacyRFDiscovery.SnapshotHash)
-	var initial map[string]int
-	require.NoError(t, json.Unmarshal([]byte(persisted.Annotations[api.InitialSystemReplicationAnnotation]), &initial))
-	require.Equal(t, map[string]int{"managed": 3}, initial, "the stock initial system replication overwrites the old value")
+	require.Equal(t, `{"legacy":3}`, persisted.Annotations[api.InitialSystemReplicationAnnotation],
+		"the release leaves the initial system replication, already written as stock does, untouched")
 	require.Contains(t, recorder.events[len(recorder.events)-1], "LegacyRFReleased")
 
 	require.False(t, legacyRFDiscoveryQualifies(persisted))
@@ -364,18 +363,22 @@ func TestLegacyRFReleaseWhenNoLegacyDatacenterRemains(t *testing.T) {
 	require.Equal(t, api.LegacyRFDiscoveryPhaseReleased, DecideLegacyRFDiscovery(persisted, true, nil).Phase)
 }
 
-func TestLegacyRFInitialSystemReplicationUsesFirstDatacenter(t *testing.T) {
-	cluster := legacyRFTransitionCluster(t, nil)
+// Enrolled clusters write and apply the initial system replication as stock does, so that the
+// release and the swap to stock bring no CassandraDatacenter update.
+func TestLegacyRFInitialSystemReplicationFollowsStock(t *testing.T) {
+	cluster := legacyRFTransitionCluster(t, map[string]int32{"legacy": 2})
 	cluster.Spec.Cassandra.Datacenters[0].Meta.Name = "dc1"
 	cluster.Spec.Cassandra.Datacenters[0].Size = 1
+	delete(cluster.Annotations, api.InitialSystemReplicationAnnotation)
 	fakeClient, stored := persistLegacyRFTransitionCluster(t, cluster)
 	reconciler, _ := legacyRFTransitionReconciler(fakeClient)
 
-	require.NoError(t, reconciler.writeStockInitialSystemReplication(context.Background(), stored))
+	replication, err := reconciler.checkInitialSystemReplication(context.Background(), stored, logr.Discard())
 
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{"dc1": 1}, map[string]int(replication))
 	persisted := storedLegacyRFCluster(t, fakeClient, stored)
 	require.JSONEq(t, `{"dc1":1}`, persisted.Annotations[api.InitialSystemReplicationAnnotation])
-	require.Equal(t, persisted.ResourceVersion, stored.ResourceVersion)
 }
 
 func TestLegacyRFReleaseBlockedByExternalDatacenters(t *testing.T) {

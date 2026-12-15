@@ -59,8 +59,7 @@ func (r *K8ssandraClusterReconciler) createDatacenterConfigs(
 		// which is why we're doing this for Cassandra only.
 		// We only set this for the first DC. For subsequent DCs, the replication will be altered and a rebuild
 		// triggered.
-		if kc.Spec.Cassandra.ServerType.IsCassandra() && len(dcConfigs) == 0 &&
-			!legacyRFDiscoveryGoverns(kc) {
+		if kc.Spec.Cassandra.ServerType.IsCassandra() && len(dcConfigs) == 0 {
 			cassandra.ApplySystemReplication(dcConfig, systemReplication)
 		}
 

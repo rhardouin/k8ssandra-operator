@@ -50,6 +50,23 @@ func runLegacyRFRetirementAndRelease(
 		return output
 	}
 
+	if source.Auth {
+		// No operator repairs system_auth in a new datacenter: until this repair the legacy roles
+		// cannot log in through the target, whose replica is empty.
+		options := kubectl.Options{Context: f.DataPlaneContexts[0], Namespace: namespace}
+		output, err := kubectl.Exec(options, targetPod, "nodetool", "repair", "--full", api.SystemAuthKeyspace)
+		require.NoError(t, err, "repair system_auth: %s", output)
+	}
+
+	// 0. A rolling restart with the initial system replication option leaves the legacy RFs alone.
+	restartLegacyRFTargetPod(t, ctx, f, namespace, targetPod)
+	targetPod = waitForLegacyRFTargetReady(t, ctx, namespace, f, cluster).Name
+	waitForLegacyRFLiveReplication(t, ctx, f, namespace, source, targetPod, api.SystemAuthKeyspace,
+		map[string]int32{"legacy-a": 2, "legacy-b": 4, managedDC: 1})
+	waitForLegacyRFLiveReplication(t, ctx, f, namespace, source, targetPod, api.SystemDistributedKeyspace,
+		map[string]int32{"legacy-b": 4, managedDC: 1})
+	logLegacyRFStep(evidence, "target restart with the initial system replication option", "legacy RFs unchanged")
+
 	// 1. An application keyspace still replicates to legacy-b: the retirement is refused.
 	cql(fmt.Sprintf("CREATE KEYSPACE %s WITH replication = %s", legacyRFAppKeyspace,
 		cqlReplicationDynamic(map[string]int32{"legacy-b": 1, managedDC: 1})))
@@ -83,23 +100,19 @@ func runLegacyRFRetirementAndRelease(
 	}
 
 	// 3. Retire legacy-a, the last legacy datacenter: the operator then releases the cluster.
-	if source.Auth {
-		// No operator repairs system_auth in a new datacenter; without it the legacy roles
-		// exist only on legacy-a once legacy-b is gone.
-		options := kubectl.Options{Context: f.DataPlaneContexts[0], Namespace: namespace}
-		output, err := kubectl.Exec(options, targetPod, "nodetool", "repair", "--full", api.SystemAuthKeyspace)
-		require.NoError(t, err, "repair system_auth: %s", output)
-	}
 	if ringExitFirst {
 		decommissionLegacyRFSourceDatacenter(t, ctx, f, namespace, "legacy-a")
 	}
+	beforeRelease := captureLegacyRFSettledState(t, ctx, f, namespace, cluster, source, targetPod)
 	requestLegacyRFRetirement(t, ctx, f.Client, key, "legacy-b", "legacy-a")
 	released := waitForLegacyRFReleased(t, ctx, f.Client, key)
 	require.EqualValues(t, 2, released.Status.LegacyRFDiscovery.AcceptedSnapshot.Revision)
-	// The release writes the stock initial-system-replication annotation; stock adds a JVM option
-	// to the first datacenter from it, so the datacenter rolls once. Wait for it to be back.
-	time.Sleep(30 * time.Second)
-	targetPod = waitForLegacyRFTargetReady(t, ctx, namespace, f, cluster).Name
+	time.Sleep(time.Minute)
+	afterRelease := captureLegacyRFSettledState(t, ctx, f, namespace, cluster, source, targetPod)
+	require.Equal(t, beforeRelease.PodUID, afterRelease.PodUID, "the release restarted the target pod")
+	require.Equal(t, beforeRelease.RestartCount, afterRelease.RestartCount, "the release restarted Cassandra")
+	require.Equal(t, beforeRelease.DatacenterGen, afterRelease.DatacenterGen, "the release changed the CassandraDatacenter")
+	require.Equal(t, beforeRelease.DatacenterHash, afterRelease.DatacenterHash, "the release changed the CassandraDatacenter")
 	for _, keyspace := range []string{api.SystemAuthKeyspace, api.SystemTracesKeyspace, api.SystemDistributedKeyspace} {
 		waitForLegacyRFLiveReplication(t, ctx, f, namespace, source, targetPod, keyspace, map[string]int32{managedDC: 1})
 	}
@@ -199,6 +212,23 @@ func waitForLegacyRFSettled(
 	}
 	t.Fatalf("cluster did not settle after the release")
 	return previous
+}
+
+func restartLegacyRFTargetPod(t *testing.T, ctx context.Context, f *framework.E2eFramework, namespace, podName string) {
+	pod := &corev1.Pod{}
+	key := framework.NewClusterKey(f.DataPlaneContexts[0], namespace, podName)
+	require.NoError(t, f.Get(ctx, key, pod))
+	uid := pod.UID
+	require.NoError(t, f.Delete(ctx, key, pod))
+	require.NoError(t, wait.PollUntilContextTimeout(ctx, 5*time.Second, 5*time.Minute, true, func(ctx context.Context) (bool, error) {
+		current := &corev1.Pod{}
+		if err := f.Get(ctx, key, current); err != nil {
+			return false, client.IgnoreNotFound(err)
+		}
+		return current.UID != uid, nil
+	}))
+	// cass-operator reports the datacenter Ready again only once Cassandra has started.
+	time.Sleep(30 * time.Second)
 }
 
 func requestLegacyRFRetirement(t *testing.T, ctx context.Context, writer client.Client, key client.ObjectKey, datacenters ...string) {

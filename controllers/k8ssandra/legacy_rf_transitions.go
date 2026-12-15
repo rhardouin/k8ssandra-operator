@@ -2,7 +2,6 @@ package k8ssandra
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -11,11 +10,9 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/k8ssandra/cass-operator/pkg/httphelper"
 	api "github.com/k8ssandra/k8ssandra-operator/apis/k8ssandra/v1alpha1"
-	"github.com/k8ssandra/k8ssandra-operator/pkg/cassandra"
 	"github.com/k8ssandra/k8ssandra-operator/pkg/result"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // legacyRFTransitionManagement is the Management API surface the snapshot transitions need:
@@ -118,11 +115,6 @@ func (r *K8ssandraClusterReconciler) releaseLegacyRFIfComplete(
 	if len(legacyRFSnapshotDatacenters(snapshot)) != 0 {
 		return result.Continue()
 	}
-	// Write the initial system replication stock computes for a cluster without it: the fork
-	// never writes it, and stock derives a JVM option of the first datacenter from it.
-	if err := r.writeStockInitialSystemReplication(ctx, kc); err != nil {
-		return result.Error(err)
-	}
 	updated := kc.DeepCopy()
 	next := copyLegacyRFDiscoveryStatus(kc.Status.LegacyRFDiscovery)
 	now := metav1.Now()
@@ -139,23 +131,6 @@ func (r *K8ssandraClusterReconciler) releaseLegacyRFIfComplete(
 	kc.Status = updated.Status
 	kc.ResourceVersion = updated.ResourceVersion
 	return result.RequeueSoon(r.DefaultDelay)
-}
-
-func (r *K8ssandraClusterReconciler) writeStockInitialSystemReplication(ctx context.Context, kc *api.K8ssandraCluster) error {
-	replication := cassandra.ComputeReplicationFromDatacenters(3, kc.Spec.ExternalDatacenters, kc.Spec.Cassandra.Datacenters[0])
-	encoded, err := json.Marshal(replication)
-	if err != nil {
-		return err
-	}
-	if kc.Annotations[api.InitialSystemReplicationAnnotation] == string(encoded) {
-		return nil
-	}
-	patch := client.MergeFromWithOptions(kc.DeepCopy(), client.MergeFromWithOptimisticLock{})
-	metav1.SetMetaDataAnnotation(&kc.ObjectMeta, api.InitialSystemReplicationAnnotation, string(encoded))
-	if err := r.Patch(ctx, kc, patch); err != nil {
-		return fmt.Errorf("write stock initial system replication: %w", err)
-	}
-	return nil
 }
 
 func (r *K8ssandraClusterReconciler) writeLegacyRFRevision(

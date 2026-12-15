@@ -111,6 +111,8 @@ No operator repairs `system_auth` in a new managed datacenter: run `nodetool rep
 
 ## Release to stock behaviour
 
-Once no legacy datacenter remains and `externalDatacenters` is empty, the operator sets the system keyspaces to the stock target (RF `min(3, size)` per managed datacenter), writes the `k8ssandra.io/initial-system-replication` annotation stock expects, and moves the discovery phase to `Released`. From then on the cluster follows the stock code path. Stock adds a JVM option to the first datacenter from that annotation, so the release brings one `CassandraDatacenter` update, applied with the spec change that requested the last retirement: plan that retirement in a maintenance window.
+Once no legacy datacenter remains and `externalDatacenters` is empty, the operator sets the system keyspaces to the stock target (RF `min(3, size)` per managed datacenter) and moves the discovery phase to `Released`. From then on the cluster follows the stock code path.
+
+Like stock, the operator writes the `k8ssandra.io/initial-system-replication` annotation and adds the matching `-Dcassandra.system_distributed_replication` JVM option to the first datacenter from the start. That option only sets the replication of system keyspaces Cassandra creates: Cassandra 4.0 writes it with timestamp 0, so any `ALTER` wins, and 4.1 and later keep the parameters of an existing keyspace, so the legacy replication is never changed. A cluster created by an earlier version of this fork gets the option with the rolling restart planned when it moves to this version; the release then restarts nothing.
 
 After the release, replacing this operator with the upstream release of the same version issues no `ALTER` and restarts nothing.

@@ -114,9 +114,12 @@ func (r *K8ssandraClusterReconciler) checkInitialSystemReplication(
 	ctx context.Context,
 	kc *api.K8ssandraCluster,
 	logger logr.Logger) (cassandra.SystemReplication, error) {
-	if legacyRFDiscoveryGoverns(kc) {
-		return nil, nil
-	}
+	// Enrolled clusters take the stock path too: the JVM option derived from this annotation only
+	// sets the replication of system keyspaces Cassandra creates. Cassandra 4.0 writes it with
+	// timestamp 0, so any ALTER wins, and 4.1 and later keep the parameters of an existing
+	// keyspace; the legacy replication, set by ALTER since it uses NetworkTopologyStrategy, is
+	// never changed. Setting it from the start makes the later release and swap to stock free of
+	// a CassandraDatacenter update.
 	replication := make(map[string]int)
 	if val := annotations.GetAnnotation(kc, api.InitialSystemReplicationAnnotation); val != "" {
 		if err := json.Unmarshal([]byte(val), &replication); err == nil {
