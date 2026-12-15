@@ -152,6 +152,10 @@ type K8ssandraClusterReconciler struct {
 	ImageRegistry cassimages.ImageRegistry
 	// LegacyRFDiscovery gates marked migrations and authorizes their managed DC creation.
 	LegacyRFDiscovery LegacyRFControllerIntegration
+	// LegacyRFWatchesCluster selects the data planes whose discovery Jobs and Secrets are watched.
+	// Nil watches none: discovery then progresses by requeue, and the operator needs no watch
+	// permission on Jobs and Secrets in those data planes.
+	LegacyRFWatchesCluster func(cluster.Cluster) bool
 }
 
 // LegacyRFControllerIntegration is the narrow aggregate-controller boundary for
@@ -420,6 +424,9 @@ func (r *K8ssandraClusterReconciler) addLegacyRFDiscoveryWatches(
 			return appendUniqueRequests(requests, legacyRFReferencedSecretRequests(ctx, r.Client, object))
 		}))
 	for _, dataPlane := range clusters {
+		if r.LegacyRFWatchesCluster == nil || !r.LegacyRFWatchesCluster(dataPlane) {
+			continue
+		}
 		controller = controller.WatchesRawSource(source.Kind(dataPlane.GetCache(), &batchv1.Job{},
 			handler.TypedEnqueueRequestsFromMapFunc(func(_ context.Context, object *batchv1.Job) []reconcile.Request {
 				return legacyRFOwnerRequests(object)

@@ -39,8 +39,9 @@ type ClientConfigReconciler struct {
 	shutdownFunc    context.CancelFunc
 	newDirectClient func(*rest.Config, client.Options) (client.Client, error)
 
-	filterMutex  sync.RWMutex
-	secretFilter map[types.NamespacedName]types.NamespacedName
+	filterMutex     sync.RWMutex
+	secretFilter    map[types.NamespacedName]types.NamespacedName
+	clusterContexts map[cluster.Cluster]string
 }
 
 func (r *ClientConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -119,6 +120,22 @@ func (r *ClientConfigReconciler) SetupWithManager(mgr ctrl.Manager, cancelFunc c
 
 // InitClientConfigs will fetch clientConfigs from the current cluster (control plane cluster) and create all the required Cluster objects for
 // other controllers to use. Not called from SetupWithManager since other controllers need the []cluster.Cluster array
+func (r *ClientConfigReconciler) recordClusterContext(c cluster.Cluster, contextName string) {
+	r.filterMutex.Lock()
+	defer r.filterMutex.Unlock()
+	if r.clusterContexts == nil {
+		r.clusterContexts = map[cluster.Cluster]string{}
+	}
+	r.clusterContexts[c] = contextName
+}
+
+// ContextName returns the ClientConfig context name of a cluster InitClientConfigs created.
+func (r *ClientConfigReconciler) ContextName(c cluster.Cluster) string {
+	r.filterMutex.Lock()
+	defer r.filterMutex.Unlock()
+	return r.clusterContexts[c]
+}
+
 func (r *ClientConfigReconciler) InitClientConfigs(ctx context.Context, mgr ctrl.Manager, watchNamespace string) ([]cluster.Cluster, error) {
 	logger := log.FromContext(ctx)
 
@@ -156,6 +173,7 @@ func (r *ClientConfigReconciler) InitClientConfigs(ctx context.Context, mgr ctrl
 			return nil, err
 		}
 		additionalClusters = append(additionalClusters, c)
+		r.recordClusterContext(c, cCfg.GetContextName())
 	}
 
 	logger.V(1).Info(fmt.Sprintf("Finished initializing %d client configs", len(clientConfigs)))

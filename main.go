@@ -23,6 +23,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"sigs.k8s.io/controller-runtime/pkg/cluster"
 	"time"
 
 	controlcontrollers "github.com/k8ssandra/k8ssandra-operator/controllers/control"
@@ -215,14 +217,15 @@ func main() {
 		}
 
 		if err = (&k8ssandractrl.K8ssandraClusterReconciler{
-			ReconcilerConfig:  reconcilerConfig,
-			Client:            mgr.GetClient(),
-			Scheme:            mgr.GetScheme(),
-			ClientCache:       clientCache,
-			ManagementApi:     cassandra.NewManagementApiFactory(),
-			Recorder:          mgr.GetEventRecorder("k8ssandracluster-controller"),
-			ImageRegistry:     registry,
-			LegacyRFDiscovery: legacyRFDiscovery,
+			ReconcilerConfig:       reconcilerConfig,
+			Client:                 mgr.GetClient(),
+			Scheme:                 mgr.GetScheme(),
+			ClientCache:            clientCache,
+			ManagementApi:          cassandra.NewManagementApiFactory(),
+			Recorder:               mgr.GetEventRecorder("k8ssandracluster-controller"),
+			ImageRegistry:          registry,
+			LegacyRFDiscovery:      legacyRFDiscovery,
+			LegacyRFWatchesCluster: legacyRFWatchedContexts(os.Getenv("LEGACY_RF_DISCOVERY_CONTEXTS"), configCtrler.ContextName),
 		}).SetupWithManager(ctx, mgr, additionalClusters); err != nil {
 			setupLog.Error(err, "unable to create controller", "controller", "K8ssandraCluster")
 			os.Exit(1)
@@ -343,6 +346,29 @@ func bindLeaderElectionFlag(flags *flag.FlagSet, target *bool) {
 	flags.BoolVar(target, "leader-elect", false,
 		"Enable leader election for controller manager. "+
 			"Enabling this will ensure there is only one active controller manager.")
+}
+
+// legacyRFWatchedContexts parses LEGACY_RF_DISCOVERY_CONTEXTS: a comma-separated list of the
+// ClientConfig contexts that host the first datacenter of an enrolled cluster, or "*" for all.
+// Unset, the operator watches discovery Jobs and Secrets in its own cluster only.
+func legacyRFWatchedContexts(value string, contextName func(cluster.Cluster) string) func(cluster.Cluster) bool {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil
+	}
+	if value == "*" {
+		return func(cluster.Cluster) bool { return true }
+	}
+	watched := map[string]struct{}{}
+	for _, name := range strings.Split(value, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			watched[name] = struct{}{}
+		}
+	}
+	return func(c cluster.Cluster) bool {
+		_, found := watched[contextName(c)]
+		return found
+	}
 }
 
 type legacyRFStructuredEventRecorder struct {
