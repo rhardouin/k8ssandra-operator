@@ -93,6 +93,12 @@ func (v *K8ssandraClusterCustomValidator) ValidateCreate(ctx context.Context, ob
 	if err := v.validateCluster(obj); err != nil {
 		return nil, err
 	}
+	// Second layer behind the k8ssandra-legacy-rf-enrolment ValidatingAdmissionPolicy.
+	if obj.Spec.Cassandra != nil && len(obj.Spec.Cassandra.AdditionalSeeds) != 0 &&
+		obj.GetAnnotations()[LegacyRFDiscoveryMarkerAnnotation] == "" {
+		return nil, fmt.Errorf("a K8ssandraCluster created with additionalSeeds must set annotation %s to %q (preserve the legacy system keyspace replication) or %q (stock behaviour)",
+			LegacyRFDiscoveryMarkerAnnotation, LegacyRFDiscoveryMarkerVersion, LegacyRFDiscoveryOptOut)
+	}
 
 	return nil, validateServerVersion(obj.Spec.Cassandra)
 }
@@ -216,7 +222,13 @@ func (v *K8ssandraClusterCustomValidator) ValidateUpdate(ctx context.Context, ol
 	webhookLog.Info("validate K8ssandraCluster update", "K8ssandraCluster", newCluster.Name)
 
 	// Second layer behind the k8ssandra-legacy-rf-enrolment ValidatingAdmissionPolicy.
-	if oldCluster.GetAnnotations()[LegacyRFDiscoveryMarkerAnnotation] != newCluster.GetAnnotations()[LegacyRFDiscoveryMarkerAnnotation] {
+	if stockMarker := func(marker string) string {
+		if marker == LegacyRFDiscoveryOptOut {
+			return ""
+		}
+		return marker
+	}; stockMarker(oldCluster.GetAnnotations()[LegacyRFDiscoveryMarkerAnnotation]) !=
+		stockMarker(newCluster.GetAnnotations()[LegacyRFDiscoveryMarkerAnnotation]) {
 		return nil, errors.New("annotation " + LegacyRFDiscoveryMarkerAnnotation + " is immutable")
 	}
 

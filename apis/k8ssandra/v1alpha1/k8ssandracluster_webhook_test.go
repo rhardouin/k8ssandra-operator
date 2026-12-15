@@ -436,6 +436,14 @@ func testLegacyRFMarkerImmutability(t *testing.T) {
 	required.NoError(k8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 	cluster.Labels = labels.Merge(cluster.Labels, map[string]string{"updated": "true"})
 	required.NoError(k8sClient.Update(ctx, cluster), "other updates of an enrolled cluster are allowed")
+
+	// "none" and no annotation both mean stock behaviour: switching between them is allowed.
+	stock := createMinimalClusterObj("legacy-rf-stock-switch", "legacy-rf-immutable")
+	required.NoError(k8sClient.Create(ctx, stock))
+	metav1.SetMetaDataAnnotation(&stock.ObjectMeta, LegacyRFDiscoveryMarkerAnnotation, LegacyRFDiscoveryOptOut)
+	required.NoError(k8sClient.Update(ctx, stock), "adding none to a stock cluster is allowed")
+	delete(stock.Annotations, LegacyRFDiscoveryMarkerAnnotation)
+	required.NoError(k8sClient.Update(ctx, stock), "removing none is allowed")
 }
 
 func testLegacyRFNoLateEnrolment(t *testing.T, cluster *K8ssandraCluster) {
@@ -1189,6 +1197,9 @@ func TestValidateUpdateKeepsLegacyRFMarkerImmutable(t *testing.T) {
 	newCluster.Annotations = map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryMarkerVersion}
 	_, err := validator.ValidateUpdate(context.Background(), oldCluster, newCluster)
 	require.ErrorContains(t, err, "is immutable")
+	newCluster.Annotations[LegacyRFDiscoveryMarkerAnnotation] = LegacyRFDiscoveryOptOut
+	_, err = validator.ValidateUpdate(context.Background(), oldCluster, newCluster)
+	require.NoError(t, err, "none and no annotation are both stock behaviour")
 }
 
 func TestLegacyRFOptOutIsNotEnrolled(t *testing.T) {
@@ -1199,4 +1210,16 @@ func TestLegacyRFOptOutIsNotEnrolled(t *testing.T) {
 	require.NoError(t, validateLegacyRFDiscovery(cluster))
 	cluster.Spec.Cassandra.LegacyReplication = &LegacyReplicationRequests{RetireDatacenters: []string{"dc0"}}
 	require.Error(t, validateLegacyReplicationRequests(cluster))
+}
+
+func TestValidateCreateRequiresLegacyRFChoiceWithSeeds(t *testing.T) {
+	validator := &K8ssandraClusterCustomValidator{}
+	cluster := createMinimalClusterObj("seeds", "seeds")
+	cluster.Spec.Cassandra.ServerVersion = "4.1.8"
+	cluster.Spec.Cassandra.AdditionalSeeds = []string{"192.0.2.10"}
+	_, err := validator.ValidateCreate(context.Background(), cluster)
+	require.ErrorContains(t, err, "must set annotation")
+	cluster.Annotations = map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryOptOut}
+	_, err = validator.ValidateCreate(context.Background(), cluster)
+	require.NoError(t, err)
 }

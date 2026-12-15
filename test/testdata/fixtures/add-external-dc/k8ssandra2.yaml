@@ -2,6 +2,9 @@ apiVersion: k8ssandra.io/v1alpha1
 kind: K8ssandraCluster
 metadata:
   name: test
+  annotations:
+    # Joins an existing cluster with stock behaviour (no legacy RF preservation).
+    k8ssandra.io/legacy-rf-discovery-version: "none"
 spec:
   cassandra:
     serverVersion: "5.0.4"

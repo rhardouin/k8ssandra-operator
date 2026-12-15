@@ -41,10 +41,13 @@ spec:
       whose system keyspace replication must be preserved: set annotation
       k8ssandra.io/legacy-rf-discovery-version to "v1" (preserve it) or "none" (stock behaviour).
     reason: Invalid
-  - expression: "request.operation != 'UPDATE' || variables.marker == variables.oldMarker"
+  - expression: >-
+      request.operation != 'UPDATE' || variables.marker == variables.oldMarker ||
+      (variables.marker in ['', 'none'] && variables.oldMarker in ['', 'none'])
     message: >-
       Annotation k8ssandra.io/legacy-rf-discovery-version enrols a cluster in legacy RF discovery
-      and can be set only when the K8ssandraCluster is created; it cannot be added, changed or removed afterwards.
+      and can be set only when the K8ssandraCluster is created; it cannot be added, changed or removed afterwards
+      (switching between "none" and no annotation, both stock behaviour, is allowed).
     reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
