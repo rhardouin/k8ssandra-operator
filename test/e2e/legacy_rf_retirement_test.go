@@ -96,6 +96,10 @@ func runLegacyRFRetirementAndRelease(
 	requestLegacyRFRetirement(t, ctx, f.Client, key, "legacy-b", "legacy-a")
 	released := waitForLegacyRFReleased(t, ctx, f.Client, key)
 	require.EqualValues(t, 2, released.Status.LegacyRFDiscovery.AcceptedSnapshot.Revision)
+	// The release writes the stock initial-system-replication annotation; stock adds a JVM option
+	// to the first datacenter from it, so the datacenter rolls once. Wait for it to be back.
+	time.Sleep(30 * time.Second)
+	targetPod = waitForLegacyRFTargetReady(t, ctx, namespace, f, cluster).Name
 	for _, keyspace := range []string{api.SystemAuthKeyspace, api.SystemTracesKeyspace, api.SystemDistributedKeyspace} {
 		waitForLegacyRFLiveReplication(t, ctx, f, namespace, source, targetPod, keyspace, map[string]int32{managedDC: 1})
 	}
@@ -275,7 +279,7 @@ func waitForLegacyRFLiveReplication(
 	expected map[string]int32,
 ) {
 	var output string
-	err := wait.PollUntilContextTimeout(ctx, 5*time.Second, 5*time.Minute, true, func(ctx context.Context) (bool, error) {
+	err := wait.PollUntilContextTimeout(ctx, 5*time.Second, 10*time.Minute, true, func(ctx context.Context) (bool, error) {
 		var err error
 		output, err = legacyRFExecCql(ctx, f, namespace, source, pod,
 			fmt.Sprintf("SELECT replication FROM system_schema.keyspaces WHERE keyspace_name = '%s'", keyspace))
