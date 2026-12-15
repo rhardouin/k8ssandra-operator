@@ -225,6 +225,11 @@ func legacyRFManagedReplication(cluster *api.K8ssandraCluster) legacyRFManagedPr
 				known[location.DatacenterName] = struct{}{}
 			}
 		}
+		// A retired legacy datacenter is no longer external: its leftover entries are dropped
+		// like those of a removed managed datacenter instead of being reported as drift.
+		for _, retired := range discoveryStatus.RetiredDatacenters {
+			known[retired] = struct{}{}
+		}
 	}
 	return legacyRFManagedProjection{Desired: desired, Known: known}
 }

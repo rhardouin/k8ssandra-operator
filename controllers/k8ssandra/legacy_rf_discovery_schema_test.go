@@ -175,9 +175,9 @@ func TestLegacyRFSchemaDoesNotClassifyResourceNameAsManagedDatacenter(t *testing
 				ReconcilerConfig: &config.ReconcilerConfig{DefaultDelay: time.Second},
 			}
 
-			result := reconciler.reconcileAcceptedLegacyRFSchema(cluster, facade, logr.Discard())
+			result := reconciler.reconcileAcceptedLegacyRFSchema(context.Background(), cluster, facade, logr.Discard())
 
-			require.True(t, result.IsRequeue())
+			require.False(t, result.Completed(), "drift blocks only the system keyspace DDL")
 			require.Equal(t, string(api.LegacyRFReasonExternalReplicationDrift), legacyRFSchemaCondition(cluster).Reason)
 			require.Equal(t, []string{
 				"GetKeyspaceReplication:" + api.SystemAuthKeyspace,
@@ -210,9 +210,9 @@ func TestLegacyRFSchemaTreatsPlannedButUncreatedDatacenterAsExternalDrift(t *tes
 	setLegacyRFReads(facade, live)
 	reconciler := &K8ssandraClusterReconciler{ReconcilerConfig: &config.ReconcilerConfig{DefaultDelay: time.Second}}
 
-	reconcileResult := reconciler.reconcileAcceptedLegacyRFSchema(cluster, facade, logr.Discard())
+	reconcileResult := reconciler.reconcileAcceptedLegacyRFSchema(context.Background(), cluster, facade, logr.Discard())
 
-	require.True(t, reconcileResult.IsRequeue())
+	require.False(t, reconcileResult.Completed(), "drift blocks only the system keyspace DDL")
 	require.Equal(t, string(api.LegacyRFReasonExternalReplicationDrift), legacyRFSchemaCondition(cluster).Reason)
 	require.Equal(t, []string{
 		"GetKeyspaceReplication:" + api.SystemAuthKeyspace,
@@ -228,8 +228,8 @@ func TestLegacyRFSchemaMarkedPathReadsAllBeforeDriftAndTransitionsConditionOnce(
 	recorder := &legacyRFEventRecorder{}
 	reconciler := &K8ssandraClusterReconciler{ReconcilerConfig: &config.ReconcilerConfig{DefaultDelay: time.Second}, Recorder: recorder}
 
-	result := reconciler.reconcileAcceptedLegacyRFSchema(cluster, facade, logr.Discard())
-	require.True(t, result.IsRequeue())
+	result := reconciler.reconcileAcceptedLegacyRFSchema(context.Background(), cluster, facade, logr.Discard())
+	require.False(t, result.Completed(), "drift blocks only the system keyspace DDL")
 	require.Equal(t, []string{
 		"GetKeyspaceReplication:" + api.SystemAuthKeyspace,
 		"GetKeyspaceReplication:" + api.SystemTracesKeyspace,
@@ -244,8 +244,8 @@ func TestLegacyRFSchemaMarkedPathReadsAllBeforeDriftAndTransitionsConditionOnce(
 
 	facade.Calls = nil
 	setLegacyRFReads(facade, map[string]string{"class": api.NetworkTopologyStrategyClass, "legacy": "4"})
-	result = reconciler.reconcileAcceptedLegacyRFSchema(cluster, facade, logr.Discard())
-	require.True(t, result.IsRequeue())
+	result = reconciler.reconcileAcceptedLegacyRFSchema(context.Background(), cluster, facade, logr.Discard())
+	require.False(t, result.Completed())
 	require.Equal(t, transitionTime, legacyRFSchemaCondition(cluster).LastTransitionTime)
 	require.Len(t, recorder.events, 1, "identical public drift state must not emit another event")
 	require.Equal(t, cluster.Status.LegacyRFDiscovery.AcceptedSnapshot.Hash, cluster.Status.LegacyRFDiscovery.SnapshotHash)
@@ -270,7 +270,7 @@ func TestLegacyRFSchemaMarkedPathUsesOnlyDirectAlterAfterAllReads(t *testing.T) 
 	facade.On("AlterKeyspace", api.SystemDistributedKeyspace, map[string]int{"legacy": 2, "managed": 3}).Return(nil).Once()
 	reconciler := &K8ssandraClusterReconciler{ReconcilerConfig: &config.ReconcilerConfig{DefaultDelay: time.Second}}
 
-	result := reconciler.reconcileAcceptedLegacyRFSchema(cluster, facade, logr.Discard())
+	result := reconciler.reconcileAcceptedLegacyRFSchema(context.Background(), cluster, facade, logr.Discard())
 	require.True(t, result.IsRequeue())
 	require.Equal(t, []string{
 		"GetKeyspaceReplication:" + api.SystemAuthKeyspace,
@@ -299,7 +299,7 @@ func TestLegacyRFSchemaMarkedPathReadErrorsIssueZeroDDL(t *testing.T) {
 			facade.On("GetKeyspaceReplication", failedKeyspace).Return(nil, errors.New("injected read failure")).Once()
 			reconciler := &K8ssandraClusterReconciler{ReconcilerConfig: &config.ReconcilerConfig{DefaultDelay: time.Second}}
 
-			result := reconciler.reconcileAcceptedLegacyRFSchema(cluster, facade, logr.Discard())
+			result := reconciler.reconcileAcceptedLegacyRFSchema(context.Background(), cluster, facade, logr.Discard())
 			require.True(t, result.IsError())
 			for _, call := range facade.Calls {
 				require.Equal(t, "GetKeyspaceReplication", call.Method)
@@ -624,7 +624,7 @@ func TestLegacyRFSchemaConditionTransitionsOnChangedDriftAndRecovery(t *testing.
 
 	authDrift := new(mocks.ManagementApiFacade)
 	setLegacyRFReads(authDrift, map[string]string{"class": api.NetworkTopologyStrategyClass, "legacy": "3"})
-	require.True(t, reconciler.reconcileAcceptedLegacyRFSchema(cluster, authDrift, logr.Discard()).IsRequeue())
+	require.False(t, reconciler.reconcileAcceptedLegacyRFSchema(context.Background(), cluster, authDrift, logr.Discard()).Completed(), "drift blocks only the system keyspace DDL")
 
 	distributedDrift := new(mocks.ManagementApiFacade)
 	distributedDrift.On("GetKeyspaceReplication", api.SystemAuthKeyspace).Return(map[string]string{
@@ -636,7 +636,7 @@ func TestLegacyRFSchemaConditionTransitionsOnChangedDriftAndRecovery(t *testing.
 	distributedDrift.On("GetKeyspaceReplication", api.SystemDistributedKeyspace).Return(map[string]string{
 		"class": api.NetworkTopologyStrategyClass, "legacy": "3",
 	}, nil).Once()
-	require.True(t, reconciler.reconcileAcceptedLegacyRFSchema(cluster, distributedDrift, logr.Discard()).IsRequeue())
+	require.False(t, reconciler.reconcileAcceptedLegacyRFSchema(context.Background(), cluster, distributedDrift, logr.Discard()).Completed())
 	require.Contains(t, legacyRFSchemaCondition(cluster).Message, api.SystemDistributedKeyspace)
 
 	recovered := new(mocks.ManagementApiFacade)
@@ -644,7 +644,7 @@ func TestLegacyRFSchemaConditionTransitionsOnChangedDriftAndRecovery(t *testing.
 	recovered.On("GetKeyspaceReplication", api.SystemAuthKeyspace).Return(valid, nil).Once()
 	recovered.On("GetKeyspaceReplication", api.SystemTracesKeyspace).Return(valid, nil).Once()
 	recovered.On("GetKeyspaceReplication", api.SystemDistributedKeyspace).Return(valid, nil).Once()
-	require.False(t, reconciler.reconcileAcceptedLegacyRFSchema(cluster, recovered, logr.Discard()).Completed())
+	require.False(t, reconciler.reconcileAcceptedLegacyRFSchema(context.Background(), cluster, recovered, logr.Discard()).Completed())
 	require.Equal(t, corev1.ConditionTrue, legacyRFSchemaCondition(cluster).Status)
 	require.Len(t, recorder.events, 3)
 	require.Equal(t, api.LegacyRFDiscoveryPhaseAccepted, cluster.Status.LegacyRFDiscovery.Phase)
@@ -658,7 +658,7 @@ func TestLegacyRFSchemaPartialAlterFailureRequiresFullReread(t *testing.T) {
 	facade.On("AlterKeyspace", api.SystemAuthKeyspace, mock.Anything).Return(nil).Once()
 	reconciler := &K8ssandraClusterReconciler{ReconcilerConfig: &config.ReconcilerConfig{DefaultDelay: time.Second}}
 
-	first := reconciler.reconcileAcceptedLegacyRFSchema(cluster, facade, logr.Discard())
+	first := reconciler.reconcileAcceptedLegacyRFSchema(context.Background(), cluster, facade, logr.Discard())
 	require.True(t, first.IsRequeue())
 	require.NotEqual(t, corev1.ConditionTrue, cluster.Status.GetConditionStatus(api.SystemKeyspaceReplicationReady))
 
@@ -668,7 +668,7 @@ func TestLegacyRFSchemaPartialAlterFailureRequiresFullReread(t *testing.T) {
 	facade.On("GetKeyspaceReplication", api.SystemTracesKeyspace).Return(valid, nil).Once()
 	facade.On("GetKeyspaceReplication", api.SystemDistributedKeyspace).Return(valid, nil).Once()
 	facade.On("AlterKeyspace", api.SystemTracesKeyspace, mock.Anything).Return(errors.New("injected alter failure")).Once()
-	second := reconciler.reconcileAcceptedLegacyRFSchema(cluster, facade, logr.Discard())
+	second := reconciler.reconcileAcceptedLegacyRFSchema(context.Background(), cluster, facade, logr.Discard())
 	require.True(t, second.IsError())
 	calls := managementCalls(facade)
 	require.Equal(t, "GetKeyspaceReplication:"+api.SystemAuthKeyspace, calls[4])

@@ -164,6 +164,13 @@ type LegacyRFSnapshot struct {
 	WorkerImageDigest        string                           `json:"workerImageDigest"`
 	AcceptedAt               metav1.Time                      `json:"acceptedAt"`
 	Hash                     string                           `json:"hash"`
+	// Revision counts the transitions since discovery: 0 for the discovered snapshot, then one
+	// per retirement or accepted replication change.
+	// +optional
+	Revision int32 `json:"revision,omitempty"`
+	// PreviousHash is the hash of the revision this one replaced.
+	// +optional
+	PreviousHash string `json:"previousHash,omitempty"`
 }
 
 // LegacyRFDiscoveryStatus records discovery progress and safety provenance separately
@@ -180,6 +187,34 @@ type LegacyRFDiscoveryStatus struct {
 	CurrentManagedLocations []LegacyRFManagedLocation `json:"currentManagedLocations,omitempty"`
 	ManagedLocationHistory  []LegacyRFManagedLocation `json:"managedLocationHistory,omitempty"`
 	ManagedCreationObserved bool                      `json:"managedCreationObserved,omitempty"`
+	// RetiredDatacenters lists the legacy datacenters dropped from the system keyspaces.
+	// +optional
+	RetiredDatacenters []string `json:"retiredDatacenters,omitempty"`
+	// AcceptedReplicationRequest is the last spec.cassandra.legacyReplication.acceptLiveReplication
+	// value the operator honoured.
+	// +optional
+	AcceptedReplicationRequest string `json:"acceptedReplicationRequest,omitempty"`
+}
+
+// LegacyReplicationRequests are reviewed requests on the accepted legacy replication snapshot of
+// an enrolled cluster.
+type LegacyReplicationRequests struct {
+	// RetireDatacenters lists legacy datacenters to drop from system_auth, system_traces and
+	// system_distributed. The operator refuses, with a reason in the SystemKeyspaceReplicationReady
+	// condition, while an application keyspace still replicates to a datacenter or, on Cassandra
+	// 4.1 and later, while its nodes are still in the ring. Once no legacy datacenter remains, the
+	// cluster is released to stock behaviour.
+	// +optional
+	// +kubebuilder:validation:MaxItems=64
+	RetireDatacenters []string `json:"retireDatacenters,omitempty"`
+
+	// AcceptLiveReplication, when set to a new value, makes the operator accept the live
+	// replication of the legacy datacenters in the three system keyspaces as the new snapshot,
+	// for example after an intended ALTER. It refuses if a legacy datacenter disappeared from a
+	// keyspace or an unknown datacenter appeared. Use any unique value, such as a date or ticket.
+	// +optional
+	// +kubebuilder:validation:MaxLength=128
+	AcceptLiveReplication string `json:"acceptLiveReplication,omitempty"`
 }
 
 // K8ssandraClusterStatus defines the observed state of K8ssandraCluster
@@ -350,6 +385,11 @@ type CassandraClusterTemplate struct {
 	// provided together. Secret content validation occurs during controller reconciliation.
 	// +optional
 	LegacyCqlTLSSecretRef *corev1.LocalObjectReference `json:"legacyCqlTLSSecretRef,omitempty"`
+
+	// LegacyReplication holds requests on the legacy replication snapshot of a cluster enrolled in
+	// legacy RF discovery: retirement of legacy datacenters and acceptance of an intended change.
+	// +optional
+	LegacyReplication *LegacyReplicationRequests `json:"legacyReplication,omitempty"`
 
 	// Internode encryption stores which are used by Cassandra.
 	// +optional

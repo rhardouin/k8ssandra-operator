@@ -20315,6 +20315,31 @@ spec:
                         type: string
                     type: object
                     x-kubernetes-map-type: atomic
+                  legacyReplication:
+                    description: |-
+                      LegacyReplication holds requests on the legacy replication snapshot of a cluster enrolled in
+                      legacy RF discovery: retirement of legacy datacenters and acceptance of an intended change.
+                    properties:
+                      acceptLiveReplication:
+                        description: |-
+                          AcceptLiveReplication, when set to a new value, makes the operator accept the live
+                          replication of the legacy datacenters in the three system keyspaces as the new snapshot,
+                          for example after an intended ALTER. It refuses if a legacy datacenter disappeared from a
+                          keyspace or an unknown datacenter appeared. Use any unique value, such as a date or ticket.
+                        maxLength: 128
+                        type: string
+                      retireDatacenters:
+                        description: |-
+                          RetireDatacenters lists legacy datacenters to drop from system_auth, system_traces and
+                          system_distributed. The operator refuses, with a reason in the SystemKeyspaceReplicationReady
+                          condition, while an application keyspace still replicates to a datacenter or, on Cassandra
+                          4.1 and later, while its nodes are still in the ring. Once no legacy datacenter remains, the
+                          cluster is released to stock behaviour.
+                        items:
+                          type: string
+                        maxItems: 64
+                        type: array
+                    type: object
                   managementApiAuth:
                     description: ManagementApiAuth defines the authentication settings
                       for the management API in the Cassandra pods.
@@ -28933,6 +28958,11 @@ spec:
                 description: LegacyRFDiscovery records pre-creation legacy system-keyspace
                   discovery state.
                 properties:
+                  acceptedReplicationRequest:
+                    description: |-
+                      AcceptedReplicationRequest is the last spec.cassandra.legacyReplication.acceptLiveReplication
+                      value the operator honoured.
+                    type: string
                   acceptedSnapshot:
                     description: LegacyRFSnapshot is the immutable accepted observation
                       of a legacy Cassandra cluster.
@@ -29033,6 +29063,10 @@ spec:
                         type: array
                       partitioner:
                         type: string
+                      previousHash:
+                        description: PreviousHash is the hash of the revision this
+                          one replaced.
+                        type: string
                       protocolVersion:
                         type: string
                       replication:
@@ -29060,6 +29094,12 @@ spec:
                         - systemDistributed
                         - systemTraces
                         type: object
+                      revision:
+                        description: |-
+                          Revision counts the transitions since discovery: 0 for the discovered snapshot, then one
+                          per retirement or accepted replication change.
+                        format: int32
+                        type: integer
                       schemaFingerprint:
                         type: string
                       secretBindings:
@@ -29181,6 +29221,12 @@ spec:
                     description: LegacyRFDiscoveryReason is a stable, sanitized discovery
                       outcome code.
                     type: string
+                  retiredDatacenters:
+                    description: RetiredDatacenters lists the legacy datacenters dropped
+                      from the system keyspaces.
+                    items:
+                      type: string
+                    type: array
                   retryCount:
                     format: int32
                     type: integer

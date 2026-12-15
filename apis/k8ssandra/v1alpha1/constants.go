@@ -90,6 +90,9 @@ const (
 	LegacyRFDiscoveryPhasePending     LegacyRFDiscoveryPhase = "Pending"
 	LegacyRFDiscoveryPhaseBlocked     LegacyRFDiscoveryPhase = "Blocked"
 	LegacyRFDiscoveryPhaseAccepted    LegacyRFDiscoveryPhase = "Accepted"
+	// LegacyRFDiscoveryPhaseReleased is terminal: no legacy datacenter remains and the cluster
+	// follows stock K8ssandra behaviour.
+	LegacyRFDiscoveryPhaseReleased LegacyRFDiscoveryPhase = "Released"
 
 	LegacyRFReasonAdmissionUnavailable           LegacyRFDiscoveryReason = "AdmissionUnavailable"
 	LegacyRFReasonMarkerInvalid                  LegacyRFDiscoveryReason = "MarkerInvalid"
@@ -124,6 +127,13 @@ const (
 	LegacyRFReasonSnapshotConflict               LegacyRFDiscoveryReason = "SnapshotConflict"
 	LegacyRFReasonManagedStatePresent            LegacyRFDiscoveryReason = "ManagedStatePresent"
 	LegacyRFReasonExternalReplicationDrift       LegacyRFDiscoveryReason = "ExternalReplicationDrift"
+
+	// Reasons a requested snapshot transition is refused. They are reported in the
+	// SystemKeyspaceReplicationReady condition, never as discovery failures.
+	LegacyRFReasonLegacyDatacenterInUse    LegacyRFDiscoveryReason = "LegacyDatacenterInUse"
+	LegacyRFReasonLegacyDatacenterInRing   LegacyRFDiscoveryReason = "LegacyDatacenterInRing"
+	LegacyRFReasonReplicationChangeRefused LegacyRFDiscoveryReason = "ReplicationChangeRefused"
+	LegacyRFReasonReleaseBlocked           LegacyRFDiscoveryReason = "ReleaseBlocked"
 )
 
 // LegacyRFDiscoveryFailure is the public, sanitized classification of a discovery failure.

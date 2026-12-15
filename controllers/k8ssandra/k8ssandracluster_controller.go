@@ -78,6 +78,8 @@ const (
 	// legacyRFAcceptedRequeueDelay re-enqueues the cluster right after the acceptance write so
 	// the accepted snapshot is read back promptly instead of waiting for an unrelated event.
 	legacyRFAcceptedRequeueDelay = time.Second
+	// legacyRFRecheckDelay paces the re-check of external drift and refused legacy RF requests.
+	legacyRFRecheckDelay = time.Minute
 )
 
 // NewLegacyRFControllerIntegration validates and constructs all discovery boundaries.
@@ -278,6 +280,11 @@ func (r *K8ssandraClusterReconciler) reconcile(ctx context.Context, kc *api.K8ss
 
 	kcLogger.Info("Finished reconciling the k8ssandracluster")
 
+	// Drift and refused legacy RF requests skip only the system keyspace step: check them again
+	// later, since resolving them happens in Cassandra, not in a watched object.
+	if legacyRFDiscoveryGoverns(kc) && kc.Status.GetConditionStatus(api.SystemKeyspaceReplicationReady) == corev1.ConditionFalse {
+		return result.RequeueSoon(legacyRFRecheckDelay).Output()
+	}
 	return result.Done().Output()
 }
 
@@ -467,6 +474,9 @@ func appendUniqueRequests(current, additional []reconcile.Request) []reconcile.R
 
 func (runtime *legacyRFControllerRuntime) ReconcileGate(ctx context.Context, cluster *api.K8ssandraCluster, _ logr.Logger) result.ReconcileResult {
 	previousStatus := cluster.Status.LegacyRFDiscovery
+	if previousStatus != nil && previousStatus.Phase == api.LegacyRFDiscoveryPhaseReleased {
+		return result.Continue()
+	}
 	retryBlockedAttempt := false
 	if previousStatus != nil && previousStatus.Phase == api.LegacyRFDiscoveryPhaseBlocked {
 		failure, found := api.LegacyRFDiscoveryFailureForReason(previousStatus.Reason)

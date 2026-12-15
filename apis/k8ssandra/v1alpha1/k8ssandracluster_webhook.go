@@ -110,6 +110,9 @@ func (v *K8ssandraClusterCustomValidator) validateCluster(cluster *K8ssandraClus
 	if err := validateLegacyRFDiscovery(cluster); err != nil {
 		return err
 	}
+	if err := validateLegacyReplicationRequests(cluster); err != nil {
+		return err
+	}
 	if v.clientCache != nil {
 		if err := validateK8sContexts(cluster, v.clientCache); err != nil {
 			return err
@@ -287,6 +290,35 @@ func validateLegacyRFDiscovery(cluster *K8ssandraCluster) error {
 		return errors.New("legacy RF discovery requires the internal Secrets provider")
 	}
 	return validateLegacyRFSeeds(cluster.Spec.Cassandra.AdditionalSeeds)
+}
+
+// validateLegacyReplicationRequests accepts requests only on an enrolled cluster, and only
+// non-empty, unique legacy datacenter names that are not managed datacenters.
+func validateLegacyReplicationRequests(cluster *K8ssandraCluster) error {
+	if cluster.Spec.Cassandra == nil || cluster.Spec.Cassandra.LegacyReplication == nil {
+		return nil
+	}
+	if _, marked := cluster.GetAnnotations()[LegacyRFDiscoveryMarkerAnnotation]; !marked {
+		return errors.New("spec.cassandra.legacyReplication requires a cluster enrolled in legacy RF discovery")
+	}
+	managed := map[string]struct{}{}
+	for _, datacenter := range cluster.Spec.Cassandra.Datacenters {
+		managed[datacenter.CassDcName()] = struct{}{}
+	}
+	seen := map[string]struct{}{}
+	for index, name := range cluster.Spec.Cassandra.LegacyReplication.RetireDatacenters {
+		if name == "" || strings.TrimSpace(name) != name {
+			return fmt.Errorf("legacyReplication.retireDatacenters[%d] must be a datacenter name", index)
+		}
+		if _, duplicate := seen[name]; duplicate {
+			return fmt.Errorf("legacyReplication.retireDatacenters lists %q twice", name)
+		}
+		if _, isManaged := managed[name]; isManaged {
+			return fmt.Errorf("legacyReplication.retireDatacenters lists managed datacenter %q", name)
+		}
+		seen[name] = struct{}{}
+	}
+	return nil
 }
 
 func validateLegacyRFSecretReference(reference *corev1.LocalObjectReference, fieldName string) error {

@@ -175,7 +175,7 @@ func (r *K8ssandraClusterReconciler) updateReplicationOfSystemKeyspaces(
 		return recResult
 	}
 	if legacyRFDiscoveryGoverns(kc) {
-		return r.reconcileAcceptedLegacyRFSchema(kc, mgmtApi, logger)
+		return r.reconcileAcceptedLegacyRFSchema(ctx, kc, mgmtApi, logger)
 	}
 
 	if kc.Spec.Cassandra.ServerType == api.ServerDistributionCassandra {
@@ -216,11 +216,26 @@ func (r *K8ssandraClusterReconciler) updateReplicationOfSystemKeyspaces(
 }
 
 func (r *K8ssandraClusterReconciler) reconcileAcceptedLegacyRFSchema(
+	ctx context.Context,
 	kc *api.K8ssandraCluster,
 	mgmtAPI legacyRFSchemaManagement,
 	logger logr.Logger,
 ) result.ReconcileResult {
-	return r.reconcileAcceptedLegacyRFSchemaWithManaged(kc, mgmtAPI, legacyRFManagedReplication(kc), logger)
+	if _, err := validatedLegacyRFSchemaSnapshot(kc); err != nil {
+		return result.Error(err)
+	}
+	managed := legacyRFManagedReplication(kc)
+	transitions, supported := mgmtAPI.(legacyRFTransitionManagement)
+	if supported {
+		if recResult, stop := r.reconcileLegacyRFTransitions(ctx, kc, transitions, managed, logger); stop {
+			return recResult
+		}
+	}
+	recResult := r.reconcileAcceptedLegacyRFSchemaWithManaged(kc, mgmtAPI, managed, logger)
+	if recResult.Completed() || !supported || !legacyRFSchemaConditionReady(kc) {
+		return recResult
+	}
+	return r.releaseLegacyRFIfComplete(ctx, kc, logger)
 }
 
 func (r *K8ssandraClusterReconciler) reconcileAcceptedLegacyRFSchemaWithManaged(
@@ -250,8 +265,10 @@ func (r *K8ssandraClusterReconciler) reconcileAcceptedLegacyRFSchemaWithManaged(
 		if goerrors.As(err, &drift) {
 			r.transitionLegacyRFSchemaCondition(kc, corev1.ConditionFalse,
 				string(api.LegacyRFReasonExternalReplicationDrift),
-				fmt.Sprintf("External replication for %s differs from the accepted snapshot; resolve external drift.", drift.Keyspace))
-			return result.RequeueSoon(r.DefaultDelay)
+				fmt.Sprintf("External replication for %s differs from the accepted snapshot; resolve the drift, "+
+					"or accept it with spec.cassandra.legacyReplication.acceptLiveReplication.", drift.Keyspace))
+			// Unrequested drift blocks only the system keyspace DDL, not the rest of the reconcile.
+			return result.Continue()
 		}
 		return result.Error(err)
 	}

@@ -52,6 +52,9 @@ func DecideLegacyRFDiscovery(
 	managedStatePresent bool,
 	attemptFailure error,
 ) LegacyRFDiscoveryDecision {
+	if legacyRFReleased(cluster) {
+		return LegacyRFDiscoveryDecision{Phase: api.LegacyRFDiscoveryPhaseReleased}
+	}
 	accepted := cluster != nil && cluster.Status.LegacyRFDiscovery != nil &&
 		cluster.Status.LegacyRFDiscovery.Phase == api.LegacyRFDiscoveryPhaseAccepted
 	if accepted && !legacyRFSnapshotIsIntact(cluster.Status.LegacyRFDiscovery) {
@@ -86,8 +89,16 @@ func DecideLegacyRFDiscovery(
 	}
 }
 
+// legacyRFReleased reports whether the cluster left legacy RF discovery for good: it then takes
+// the stock code path everywhere.
+func legacyRFReleased(cluster *api.K8ssandraCluster) bool {
+	return cluster != nil && cluster.Status.LegacyRFDiscovery != nil &&
+		cluster.Status.LegacyRFDiscovery.Phase == api.LegacyRFDiscoveryPhaseReleased
+}
+
 func legacyRFDiscoveryQualifies(cluster *api.K8ssandraCluster) bool {
-	if cluster == nil || cluster.Spec.Cassandra == nil || len(cluster.Spec.Cassandra.AdditionalSeeds) == 0 {
+	if cluster == nil || cluster.Spec.Cassandra == nil || len(cluster.Spec.Cassandra.AdditionalSeeds) == 0 ||
+		legacyRFReleased(cluster) {
 		return false
 	}
 	marker, found := cluster.Annotations[api.LegacyRFDiscoveryMarkerAnnotation]

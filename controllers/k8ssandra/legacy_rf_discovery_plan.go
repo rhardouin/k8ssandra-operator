@@ -15,6 +15,7 @@ type LegacyRFCurrentPlan struct {
 	ManagedLocations       []api.LegacyRFManagedLocation
 	ExternalDatacenters    []string
 	ExternalDatacentersSet bool
+	RetireDatacenters      []string
 }
 
 // LegacyRFCreateAuthorization is immutable input for the final managed-DC creation check.
@@ -35,6 +36,9 @@ func BuildLegacyRFCurrentPlan(cluster *api.K8ssandraCluster) (LegacyRFCurrentPla
 		ServerType:             effectiveServerType(cluster.Spec.Cassandra.ServerType),
 		ExternalDatacenters:    append([]string(nil), cluster.Spec.ExternalDatacenters...),
 		ExternalDatacentersSet: cluster.Spec.ExternalDatacenters != nil,
+	}
+	if requests := cluster.Spec.Cassandra.LegacyReplication; requests != nil {
+		plan.RetireDatacenters = append([]string(nil), requests.RetireDatacenters...)
 	}
 	for _, datacenter := range cluster.Spec.Cassandra.Datacenters {
 		name := datacenter.CassDcName()
@@ -65,7 +69,9 @@ func ValidateCurrentPlan(snapshot *api.LegacyRFSnapshot, currentSpec LegacyRFCur
 	if collision := firstCollision(currentSpec.ManagedDatacenterNames, snapshot.ObservedExternalDCs); collision != "" {
 		return fmt.Errorf("validate legacy RF current plan: managed datacenter %q collides with external topology", collision)
 	}
-	if currentSpec.ExternalDatacentersSet && !sameStringSet(currentSpec.ExternalDatacenters, snapshot.ObservedExternalDCs) {
+	// While a retirement is pending, externalDatacenters may already omit the retired datacenters.
+	if currentSpec.ExternalDatacentersSet && !sameStringSet(currentSpec.ExternalDatacenters, snapshot.ObservedExternalDCs) &&
+		!sameStringSet(currentSpec.ExternalDatacenters, withoutStrings(snapshot.ObservedExternalDCs, currentSpec.RetireDatacenters)) {
 		return fmt.Errorf("validate legacy RF current plan: externalDatacenters must exactly match the accepted external set")
 	}
 	return nil
@@ -152,4 +158,15 @@ func appendUniqueLocations(
 		}
 	}
 	return locations
+}
+
+func withoutStrings(values, removed []string) []string {
+	removedSet := stringSet(removed)
+	kept := []string{}
+	for _, value := range values {
+		if _, found := removedSet[value]; !found {
+			kept = append(kept, value)
+		}
+	}
+	return kept
 }

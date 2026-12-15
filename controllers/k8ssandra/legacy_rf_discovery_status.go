@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/netip"
 	"reflect"
+	"slices"
 
 	cassdcapi "github.com/k8ssandra/cass-operator/apis/cassandra/v1beta1"
 	api "github.com/k8ssandra/k8ssandra-operator/apis/k8ssandra/v1alpha1"
@@ -528,11 +529,30 @@ func validateLegacyRFStatusMonotonic(previous, next *api.LegacyRFDiscoveryStatus
 			return fmt.Errorf("patch legacy RF discovery status: managed location history cannot be pruned")
 		}
 	}
+	for _, retired := range previous.RetiredDatacenters {
+		if !slices.Contains(next.RetiredDatacenters, retired) {
+			return fmt.Errorf("patch legacy RF discovery status: retired datacenters cannot be un-retired")
+		}
+	}
 	if previous.AcceptedSnapshot != nil &&
-		(next.AcceptedSnapshot == nil || previous.SnapshotHash != next.SnapshotHash) {
+		(next.AcceptedSnapshot == nil || previous.SnapshotHash != next.SnapshotHash) &&
+		!legacyRFSnapshotRevisionFollows(previous, next) {
 		return fmt.Errorf("patch legacy RF discovery status: accepted snapshot cannot be replaced")
 	}
 	return nil
+}
+
+// legacyRFSnapshotRevisionFollows reports whether next holds the intact revision that directly
+// follows the accepted snapshot of previous: the only way an accepted snapshot is replaced.
+func legacyRFSnapshotRevisionFollows(previous, next *api.LegacyRFDiscoveryStatus) bool {
+	if next.AcceptedSnapshot == nil || previous.SnapshotHash == "" ||
+		next.AcceptedSnapshot.PreviousHash != previous.SnapshotHash ||
+		next.AcceptedSnapshot.Revision != previous.AcceptedSnapshot.Revision+1 ||
+		next.AcceptedSnapshot.Hash != next.SnapshotHash {
+		return false
+	}
+	hash, err := LegacyRFSnapshotHash(next.AcceptedSnapshot)
+	return err == nil && hash == next.SnapshotHash
 }
 
 func containsManagedLocation(locations []api.LegacyRFManagedLocation, expected api.LegacyRFManagedLocation) bool {
@@ -552,6 +572,7 @@ func copyLegacyRFDiscoveryStatus(status *api.LegacyRFDiscoveryStatus) api.Legacy
 	copy.AcceptedSnapshot = copyLegacyRFSnapshot(status.AcceptedSnapshot)
 	copy.CurrentManagedLocations = append([]api.LegacyRFManagedLocation(nil), status.CurrentManagedLocations...)
 	copy.ManagedLocationHistory = append([]api.LegacyRFManagedLocation(nil), status.ManagedLocationHistory...)
+	copy.RetiredDatacenters = append([]string(nil), status.RetiredDatacenters...)
 	if status.LastTransitionTime != nil {
 		copy.LastTransitionTime = status.LastTransitionTime.DeepCopy()
 	}
