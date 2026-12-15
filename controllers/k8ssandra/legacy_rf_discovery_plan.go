@@ -69,9 +69,11 @@ func ValidateCurrentPlan(snapshot *api.LegacyRFSnapshot, currentSpec LegacyRFCur
 	if collision := firstCollision(currentSpec.ManagedDatacenterNames, snapshot.ObservedExternalDCs); collision != "" {
 		return fmt.Errorf("validate legacy RF current plan: managed datacenter %q collides with external topology", collision)
 	}
-	// While a retirement is pending, externalDatacenters may already omit the retired datacenters.
-	if currentSpec.ExternalDatacentersSet && !sameStringSet(currentSpec.ExternalDatacenters, snapshot.ObservedExternalDCs) &&
-		!sameStringSet(currentSpec.ExternalDatacenters, withoutStrings(snapshot.ObservedExternalDCs, currentSpec.RetireDatacenters)) {
+	// Datacenters requested for retirement are ignored on both sides: externalDatacenters may omit
+	// them before the retirement or still list them after it.
+	if currentSpec.ExternalDatacentersSet && !sameStringSet(
+		withoutStrings(currentSpec.ExternalDatacenters, currentSpec.RetireDatacenters),
+		withoutStrings(snapshot.ObservedExternalDCs, currentSpec.RetireDatacenters)) {
 		return fmt.Errorf("validate legacy RF current plan: externalDatacenters must exactly match the accepted external set")
 	}
 	return nil

@@ -380,15 +380,20 @@ func TestLegacyRFInitialSystemReplicationUsesFirstDatacenter(t *testing.T) {
 
 func TestLegacyRFReleaseBlockedByExternalDatacenters(t *testing.T) {
 	cluster := legacyRFTransitionCluster(t, nil)
+	// The last legacy datacenter is retired but still listed in externalDatacenters: the plan
+	// stays valid, and the release is refused before any Management API call or DDL.
 	cluster.Spec.ExternalDatacenters = []string{"legacy"}
+	cluster.Spec.Cassandra.LegacyReplication = &api.LegacyReplicationRequests{RetireDatacenters: []string{"legacy"}}
 	fakeClient, stored := persistLegacyRFTransitionCluster(t, cluster)
 	reconciler, _ := legacyRFTransitionReconciler(fakeClient)
 	resourceVersion := stored.ResourceVersion
+	facade := new(mocks.ManagementApiFacade)
 
-	result := reconciler.releaseLegacyRFIfComplete(context.Background(), stored, logr.Discard())
+	result := reconciler.reconcileAcceptedLegacyRFSchema(context.Background(), stored, facade, logr.Discard())
 
 	require.NoError(t, result.GetError())
 	require.False(t, result.Completed())
+	require.Empty(t, facade.Calls)
 	require.Equal(t, string(api.LegacyRFReasonReleaseBlocked), legacyRFSchemaCondition(stored).Reason)
 	persisted := storedLegacyRFCluster(t, fakeClient, stored)
 	require.Equal(t, resourceVersion, persisted.ResourceVersion)
@@ -458,11 +463,12 @@ func TestValidateCurrentPlanToleratesPendingRetirements(t *testing.T) {
 		external []string
 		valid    bool
 	}{
-		"snapshot set":                   {[]string{"legacy-b", "legacy-a"}, true},
-		"snapshot set minus retirements": {[]string{"legacy-a"}, true},
-		"empty":                          {[]string{}, false},
-		"other datacenter":               {[]string{"legacy-a", "other"}, false},
-		"only the retired datacenter":    {[]string{"legacy-b"}, false},
+		"snapshot set":                    {[]string{"legacy-b", "legacy-a"}, true},
+		"snapshot set minus retirements":  {[]string{"legacy-a"}, true},
+		"empty":                           {[]string{}, false},
+		"other datacenter":                {[]string{"legacy-a", "other"}, false},
+		"only the retired datacenter":     {[]string{"legacy-b"}, false},
+		"retired datacenter still listed": {[]string{"legacy-a", "legacy-b"}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			current := plan

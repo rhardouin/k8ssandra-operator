@@ -96,6 +96,13 @@ func (r *K8ssandraClusterReconciler) reconcileLegacyRFTransitions(
 			fmt.Sprintf("Retired legacy datacenters %s; snapshot revision %d no longer lists them.",
 				strings.Join(pending, ", "), next.Revision)), true
 	}
+	if len(legacyRFSnapshotDatacenters(snapshot)) == 0 && len(kc.Spec.ExternalDatacenters) != 0 {
+		return r.refuseLegacyRFTransition(kc, &legacyRFTransitionRefusal{
+			Reason: api.LegacyRFReasonReleaseBlocked,
+			Message: "No legacy datacenter remains, but spec.externalDatacenters is not empty; " +
+				"stock would add those datacenters to the system keyspaces. Remove them to release the cluster.",
+		}), true
+	}
 	return result.Continue(), false
 }
 
@@ -110,13 +117,6 @@ func (r *K8ssandraClusterReconciler) releaseLegacyRFIfComplete(
 	snapshot := kc.Status.LegacyRFDiscovery.AcceptedSnapshot
 	if len(legacyRFSnapshotDatacenters(snapshot)) != 0 {
 		return result.Continue()
-	}
-	if len(kc.Spec.ExternalDatacenters) != 0 {
-		return r.refuseLegacyRFTransition(kc, &legacyRFTransitionRefusal{
-			Reason: api.LegacyRFReasonReleaseBlocked,
-			Message: "No legacy datacenter remains, but spec.externalDatacenters is not empty; " +
-				"stock would add those datacenters to the system keyspaces. Remove them to release the cluster.",
-		})
 	}
 	// Write the initial system replication stock computes for a cluster without it: the fork
 	// never writes it, and stock derives a JVM option of the first datacenter from it.
