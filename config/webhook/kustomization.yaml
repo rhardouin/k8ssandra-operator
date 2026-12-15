@@ -13,7 +13,7 @@ patches:
     name: mutating-webhook-configuration
   patch: |-
     - op: add
-      path: /webhooks/1/objectSelector
+      path: /webhooks/0/objectSelector
       value:
         matchLabels:
           app.kubernetes.io/created-by: cass-operator

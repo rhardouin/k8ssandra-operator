@@ -2,6 +2,9 @@ apiVersion: k8ssandra.io/v1alpha1
 kind: K8ssandraCluster
 metadata:
   name: legacy-rf-discovery
+  annotations:
+    # Opt-in enrolment in legacy RF discovery, settable only at creation.
+    k8ssandra.io/legacy-rf-discovery-version: v1
 spec:
   cassandra:
     serverVersion: "4.0.17"

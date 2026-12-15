@@ -21,7 +21,8 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
-	"net/url"
+	"os"
+	"strings"
 	"path/filepath"
 	"testing"
 	"time"
@@ -37,7 +38,8 @@ import (
 	admissionv1 "k8s.io/api/admission/v1"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	k8sunstructured "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/yaml"
 	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
@@ -180,16 +182,16 @@ func TestK8ssandraClusterWebhook(t *testing.T) {
 	}, 2*time.Second, 300*time.Millisecond)
 
 	legacyCluster := createLegacyUnmarkedCluster(required)
-	required.NoError(installLegacyRFMutatingWebhooks(k8sClient, webhookInstallOptions))
+	required.NoError(installLegacyRFEnrolmentPolicy(k8sClient))
+	waitForLegacyRFEnrolmentPolicy(required, legacyCluster)
 
-	t.Run("LegacyRFCreateInjection", testLegacyRFCreateInjection)
-	t.Run("LegacyRFForgedMarker", testLegacyRFForgedMarker)
+	t.Run("LegacyRFOptInCreate", testLegacyRFOptInCreate)
+	t.Run("LegacyRFInvalidMarker", testLegacyRFInvalidMarker)
 	t.Run("LegacyRFMarkerImmutability", testLegacyRFMarkerImmutability)
-	t.Run("LegacyRFNoUpdateInjection", func(t *testing.T) {
-		testLegacyRFNoUpdateInjection(t, legacyCluster)
+	t.Run("LegacyRFNoLateEnrolment", func(t *testing.T) {
+		testLegacyRFNoLateEnrolment(t, legacyCluster)
 	})
 	t.Run("LegacyRFLocalValidation", testLegacyRFLocalValidation)
-	t.Run("LegacyRFAdmissionUnavailable", testLegacyRFAdmissionUnavailable)
 	t.Run("LegacyRFNoSeedCompatibility", testLegacyRFNoSeedCompatibility)
 
 	t.Run("ContextValidation", testContextValidation)
@@ -298,100 +300,90 @@ func createLegacyUnmarkedCluster(required *require.Assertions) *K8ssandraCluster
 	return cluster
 }
 
-func installLegacyRFMutatingWebhooks(kubeClient client.Client, options *envtest.WebhookInstallOptions) error {
-	webhookURL := url.URL{
-		Scheme: "https",
-		Host:   net.JoinHostPort(options.LocalServingHost, fmt.Sprintf("%d", options.LocalServingPort)),
-		Path:   "/mutate-k8ssandra-io-v1alpha1-k8ssandracluster",
+// installLegacyRFEnrolmentPolicy installs the shipped ValidatingAdmissionPolicy and binding.
+func installLegacyRFEnrolmentPolicy(kubeClient client.Client) error {
+	content, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "legacy-rf", "enrolment-policy.yaml"))
+	if err != nil {
+		return err
 	}
-	configurations := []*admissionregistrationv1.MutatingWebhookConfiguration{
-		legacyRFMutatingWebhook("legacy-rf-admission", webhookURL.String(), options.LocalServingCAData, nil),
-		legacyRFMutatingWebhook("legacy-rf-admission-outage", "https://127.0.0.1:1/unavailable", nil,
-			&metav1.LabelSelector{MatchLabels: map[string]string{"legacy-rf-admission": "outage"}}),
-	}
-	for _, configuration := range configurations {
-		if err := kubeClient.Create(ctx, configuration); err != nil {
-			return fmt.Errorf("install %s: %w", configuration.Name, err)
+	for _, document := range strings.Split(string(content), "\n---\n") {
+		object := &k8sunstructured.Unstructured{}
+		if err := yaml.Unmarshal([]byte(document), &object.Object); err != nil {
+			return err
+		}
+		if err := kubeClient.Create(ctx, object); err != nil {
+			return fmt.Errorf("install %s: %w", object.GetKind(), err)
 		}
 	}
 	return nil
 }
 
-func legacyRFMutatingWebhook(
-	name string,
-	webhookURL string,
-	caBundle []byte,
-	namespaceSelector *metav1.LabelSelector,
-) *admissionregistrationv1.MutatingWebhookConfiguration {
-	failurePolicy := admissionregistrationv1.Fail
-	sideEffects := admissionregistrationv1.SideEffectClassNone
-	timeoutSeconds := int32(2)
-	return &admissionregistrationv1.MutatingWebhookConfiguration{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
-		Webhooks: []admissionregistrationv1.MutatingWebhook{{
-			Name:                    name + ".k8ssandra.io",
-			AdmissionReviewVersions: []string{"v1"},
-			FailurePolicy:           &failurePolicy,
-			SideEffects:             &sideEffects,
-			TimeoutSeconds:          &timeoutSeconds,
-			NamespaceSelector:       namespaceSelector,
-			ClientConfig: admissionregistrationv1.WebhookClientConfig{
-				URL:      &webhookURL,
-				CABundle: caBundle,
-			},
-			Rules: []admissionregistrationv1.RuleWithOperations{{
-				Operations: []admissionregistrationv1.OperationType{
-					admissionregistrationv1.Create, admissionregistrationv1.Update,
-				},
-				Rule: admissionregistrationv1.Rule{
-					APIGroups:   []string{GroupVersion.Group},
-					APIVersions: []string{GroupVersion.Version},
-					Resources:   []string{"k8ssandraclusters"},
-				},
-			}},
-		}},
-	}
+const legacyRFLateEnrolmentMessage = "can be set only when the K8ssandraCluster is created"
+
+// waitForLegacyRFEnrolmentPolicy waits until the API server enforces the policy.
+func waitForLegacyRFEnrolmentPolicy(required *require.Assertions, cluster *K8ssandraCluster) {
+	required.Eventually(func() bool {
+		probe := &K8ssandraCluster{}
+		if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), probe); err != nil {
+			return false
+		}
+		metav1.SetMetaDataAnnotation(&probe.ObjectMeta, LegacyRFDiscoveryMarkerAnnotation, LegacyRFDiscoveryMarkerVersion)
+		err := k8sClient.Update(ctx, probe, client.DryRunAll)
+		return err != nil && strings.Contains(err.Error(), legacyRFLateEnrolmentMessage)
+	}, 30*time.Second, 500*time.Millisecond)
 }
 
-func testLegacyRFCreateInjection(t *testing.T) {
+// Enrolment is opt-in: a cluster created without the marker is not enrolled, and the owner
+// enrols a cluster by setting the marker at creation.
+func testLegacyRFOptInCreate(t *testing.T) {
 	required := require.New(t)
 	createNamespace(required, "legacy-rf-create")
-	cluster := createMinimalClusterObj("legacy-rf-create", "legacy-rf-create")
-	cluster.Spec.Cassandra.AdditionalSeeds = []string{"192.0.2.10"}
-	required.NoError(k8sClient.Create(ctx, cluster))
-	required.Equal(LegacyRFDiscoveryMarkerVersion, cluster.Annotations[LegacyRFDiscoveryMarkerAnnotation])
+	plain := createMinimalClusterObj("legacy-rf-plain", "legacy-rf-create")
+	plain.Spec.Cassandra.AdditionalSeeds = []string{"seed-1.legacy.example.test"}
+	required.NoError(k8sClient.Create(ctx, plain))
+	required.NotContains(plain.Annotations, LegacyRFDiscoveryMarkerAnnotation)
+
+	enrolled := createMinimalClusterObj("legacy-rf-enrolled", "legacy-rf-create")
+	enrolled.Annotations = map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryMarkerVersion}
+	enrolled.Spec.Cassandra.AdditionalSeeds = []string{"192.0.2.10"}
+	required.NoError(k8sClient.Create(ctx, enrolled))
+	required.Equal(LegacyRFDiscoveryMarkerVersion, enrolled.Annotations[LegacyRFDiscoveryMarkerAnnotation])
 }
 
-func testLegacyRFForgedMarker(t *testing.T) {
+func testLegacyRFInvalidMarker(t *testing.T) {
 	required := require.New(t)
-	createNamespace(required, "legacy-rf-forged")
-	cluster := createMinimalClusterObj("legacy-rf-forged", "legacy-rf-forged")
-	cluster.Annotations = map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryMarkerVersion}
-	err := k8sClient.Create(ctx, cluster)
-	required.Error(err)
-	required.Contains(err.Error(), "reserved discovery marker")
+	createNamespace(required, "legacy-rf-invalid")
+	cluster := createMinimalClusterObj("legacy-rf-invalid", "legacy-rf-invalid")
+	cluster.Annotations = map[string]string{LegacyRFDiscoveryMarkerAnnotation: "v2"}
+	required.Error(k8sClient.Create(ctx, cluster))
 }
 
+// The policy, not the webhook, keeps the marker immutable: removing or changing it is refused.
 func testLegacyRFMarkerImmutability(t *testing.T) {
 	required := require.New(t)
 	createNamespace(required, "legacy-rf-immutable")
 	cluster := createMinimalClusterObj("legacy-rf-immutable", "legacy-rf-immutable")
+	cluster.Annotations = map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryMarkerVersion}
 	required.NoError(k8sClient.Create(ctx, cluster))
 
 	delete(cluster.Annotations, LegacyRFDiscoveryMarkerAnnotation)
 	err := k8sClient.Update(ctx, cluster)
 	required.Error(err)
-	required.Contains(err.Error(), "discovery marker is immutable")
+	required.Contains(err.Error(), legacyRFLateEnrolmentMessage)
 
 	required.NoError(k8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
-	cluster.Annotations[LegacyRFDiscoveryMarkerAnnotation] = "forged-version"
+	cluster.Annotations[LegacyRFDiscoveryMarkerAnnotation] = "v2"
 	err = k8sClient.Update(ctx, cluster)
 	required.Error(err)
-	required.Contains(err.Error(), "discovery marker is immutable")
+
+	required.NoError(k8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	cluster.Labels = labels.Merge(cluster.Labels, map[string]string{"updated": "true"})
+	required.NoError(k8sClient.Update(ctx, cluster), "other updates of an enrolled cluster are allowed")
 }
 
-func testLegacyRFNoUpdateInjection(t *testing.T, cluster *K8ssandraCluster) {
+func testLegacyRFNoLateEnrolment(t *testing.T, cluster *K8ssandraCluster) {
 	required := require.New(t)
+	required.NoError(k8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 	cluster.Labels = labels.Merge(cluster.Labels, map[string]string{"updated": "true"})
 	required.NoError(k8sClient.Update(ctx, cluster))
 	required.NoError(k8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
@@ -400,7 +392,7 @@ func testLegacyRFNoUpdateInjection(t *testing.T, cluster *K8ssandraCluster) {
 	metav1.SetMetaDataAnnotation(&cluster.ObjectMeta, LegacyRFDiscoveryMarkerAnnotation, LegacyRFDiscoveryMarkerVersion)
 	err := k8sClient.Update(ctx, cluster)
 	required.Error(err)
-	required.Contains(err.Error(), "discovery marker is immutable")
+	required.Contains(err.Error(), legacyRFLateEnrolmentMessage)
 }
 
 func testLegacyRFLocalValidation(t *testing.T) {
@@ -460,6 +452,7 @@ func testLegacyRFLocalValidation(t *testing.T) {
 			namespace := fmt.Sprintf("legacy-rf-local-%d", index)
 			createNamespace(required, namespace)
 			cluster := createMinimalClusterObj(namespace, namespace)
+			cluster.Annotations = map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryMarkerVersion}
 			test.configure(cluster)
 			err := k8sClient.Create(ctx, cluster)
 			if test.wantError == "" {
@@ -485,22 +478,11 @@ func TestValidateLegacyRFDiscoveryNonCassandraIsNotRejected(t *testing.T) {
 	}
 }
 
-func testLegacyRFAdmissionUnavailable(t *testing.T) {
-	required := require.New(t)
-	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
-		Name: "legacy-rf-outage", Labels: map[string]string{"legacy-rf-admission": "outage"},
-	}}
-	required.NoError(k8sClient.Create(ctx, namespace))
-	cluster := createMinimalClusterObj("legacy-rf-outage", namespace.Name)
-	err := k8sClient.Create(ctx, cluster)
-	required.Error(err)
-	required.True(apierrors.IsInternalError(err) || apierrors.IsServiceUnavailable(err), err.Error())
-}
-
 func testLegacyRFNoSeedCompatibility(t *testing.T) {
 	required := require.New(t)
 	createNamespace(required, "legacy-rf-no-seed")
 	cluster := createMinimalClusterObj("legacy-rf-no-seed", "legacy-rf-no-seed")
+	cluster.Annotations = map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryMarkerVersion}
 	cluster.Spec.SecretsProvider = "external"
 	required.NoError(k8sClient.Create(ctx, cluster))
 	required.Equal(LegacyRFDiscoveryMarkerVersion, cluster.Annotations[LegacyRFDiscoveryMarkerAnnotation])

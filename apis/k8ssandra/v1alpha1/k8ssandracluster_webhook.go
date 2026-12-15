@@ -28,7 +28,6 @@ import (
 	medusaapi "github.com/k8ssandra/k8ssandra-operator/apis/medusa/v1alpha1"
 	reaperapi "github.com/k8ssandra/k8ssandra-operator/apis/reaper/v1alpha1"
 
-	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -70,35 +69,13 @@ func SetupK8ssandraClusterWebhookWithManager(mgr ctrl.Manager, cCache *clientcac
 	}
 	validator := &K8ssandraClusterCustomValidator{clientCache: cCache}
 	return ctrl.NewWebhookManagedBy(mgr, &K8ssandraCluster{}).
-		WithDefaulter(&K8ssandraClusterCustomDefaulter{}).
 		WithValidator(validator).
 		Complete()
 }
 
-var _ admission.Defaulter[*K8ssandraCluster] = &K8ssandraClusterCustomDefaulter{}
-
-type K8ssandraClusterCustomDefaulter struct {
-}
-
-// Default implements webhook.Defaulter so a webhook will be registered for the type
-func (r *K8ssandraClusterCustomDefaulter) Default(ctx context.Context, obj *K8ssandraCluster) error {
-	request, err := admission.RequestFromContext(ctx)
-	if err != nil {
-		return fmt.Errorf("read K8ssandraCluster admission request: %w", err)
-	}
-	if request.Operation != admissionv1.Create {
-		return nil
-	}
-	if _, found := obj.GetAnnotations()[LegacyRFDiscoveryMarkerAnnotation]; found {
-		return fmt.Errorf("annotation %q is a reserved discovery marker and cannot be client supplied", LegacyRFDiscoveryMarkerAnnotation)
-	}
-	metav1.SetMetaDataAnnotation(&obj.ObjectMeta, LegacyRFDiscoveryMarkerAnnotation, LegacyRFDiscoveryMarkerVersion)
-	return nil
-}
-
-// The defaulter only stamps the discovery marker on create, and the marker is immutable
-// afterwards, so the mutating webhook has nothing to do on update.
-//+kubebuilder:webhook:path=/mutate-k8ssandra-io-v1alpha1-k8ssandracluster,mutating=true,failurePolicy=fail,sideEffects=None,groups=k8ssandra.io,resources=k8ssandraclusters,verbs=create,versions=v1alpha1,name=mk8ssandracluster.kb.io,admissionReviewVersions=v1
+// Enrolment in legacy RF discovery is opt-in: the owner sets the marker annotation when the
+// cluster is created. The k8ssandra-legacy-rf-enrolment ValidatingAdmissionPolicy forbids adding,
+// changing or removing it afterwards, even while this webhook is unavailable.
 
 //+kubebuilder:webhook:path=/validate-k8ssandra-io-v1alpha1-k8ssandracluster,mutating=false,failurePolicy=fail,sideEffects=None,groups=k8ssandra.io,resources=k8ssandraclusters,verbs=create;update,versions=v1alpha1,name=vk8ssandracluster.kb.io,admissionReviewVersions=v1
 
@@ -235,9 +212,6 @@ func validateStatefulsetNameSize(r *K8ssandraCluster) error {
 func (v *K8ssandraClusterCustomValidator) ValidateUpdate(ctx context.Context, oldCluster *K8ssandraCluster, newCluster *K8ssandraCluster) (admission.Warnings, error) {
 	webhookLog.Info("validate K8ssandraCluster update", "K8ssandraCluster", newCluster.Name)
 
-	if err := validateLegacyRFMarkerUpdate(oldCluster, newCluster); err != nil {
-		return nil, err
-	}
 	if err := v.validateCluster(newCluster); err != nil {
 		return nil, err
 	}
@@ -301,9 +275,8 @@ func validateLegacyRFDiscovery(cluster *K8ssandraCluster) error {
 		return err
 	}
 	// Only objects carrying the discovery marker are bound by the discovery seed contract. The
-	// marker is stamped by the defaulter on create, so every new object gets it, while clusters
-	// that predate the feature keep the hostname support additionalSeeds has always documented.
-	// Rejecting their seeds on update would make existing clusters unpatchable.
+	// marker is set by the owner on create to enrol the cluster; other clusters keep the hostname
+	// support additionalSeeds has always documented.
 	if !marked || len(cluster.Spec.Cassandra.AdditionalSeeds) == 0 {
 		return nil
 	}
@@ -335,15 +308,6 @@ func validateLegacyRFSeeds(seeds []string) error {
 		if err != nil || address.Zone() != "" {
 			return fmt.Errorf("additionalSeeds[%d] must be an IP literal without a port or zone", index)
 		}
-	}
-	return nil
-}
-
-func validateLegacyRFMarkerUpdate(oldCluster, newCluster *K8ssandraCluster) error {
-	oldMarker, oldMarked := oldCluster.GetAnnotations()[LegacyRFDiscoveryMarkerAnnotation]
-	newMarker, newMarked := newCluster.GetAnnotations()[LegacyRFDiscoveryMarkerAnnotation]
-	if oldMarked != newMarked || oldMarker != newMarker {
-		return errors.New("legacy RF discovery marker is immutable and controller-owned")
 	}
 	return nil
 }

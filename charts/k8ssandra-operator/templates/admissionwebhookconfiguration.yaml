@@ -10,37 +10,6 @@ metadata:
   labels: {{ include "k8ssandra-common.labels" . | indent 4 }}
   name: {{ include "k8ssandra-common.fullname" . }}-mutating-webhook-configuration
 webhooks:
-{{- if .Values.controlPlane }}
-- admissionReviewVersions:
-  - v1
-  clientConfig:
-    service:
-      name: {{ include "k8ssandra-common.fullname" . }}-webhook-service
-      namespace: {{ .Release.Namespace }}
-      path: /mutate-k8ssandra-io-v1alpha1-k8ssandracluster
-  failurePolicy: Fail
-  name: mk8ssandracluster.kb.io
-  {{- if .Values.global.watchNamespaces }}
-  namespaceSelector:
-    matchExpressions:
-    - key: kubernetes.io/metadata.name
-      operator: In
-      values:
-      {{- range .Values.global.watchNamespaces }}
-      - {{ . | quote }}
-      {{- end }}
-  {{- end }}
-  rules:
-  - apiGroups:
-    - k8ssandra.io
-    apiVersions:
-    - v1alpha1
-    operations:
-    - CREATE
-    resources:
-    - k8ssandraclusters
-  sideEffects: None
-{{- end }}
 - admissionReviewVersions:
   - v1
   clientConfig:

@@ -1,0 +1,45 @@
+{{- /* Opt-in enrolment in legacy RF discovery: see config/legacy-rf/enrolment-policy.yaml. Requires Kubernetes 1.30 or later. */}}
+{{- if and .Values.controlPlane .Values.global.clusterScopedResources }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "k8ssandra-common.fullname" . }}-legacy-rf-enrolment
+  labels: {{ include "k8ssandra-common.labels" . | indent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["k8ssandra.io"]
+      apiVersions: ["*"]
+      operations: ["CREATE", "UPDATE"]
+      resources: ["k8ssandraclusters"]
+  variables:
+  - name: marker
+    expression: >-
+      has(object.metadata.annotations) &&
+      'k8ssandra.io/legacy-rf-discovery-version' in object.metadata.annotations
+      ? object.metadata.annotations['k8ssandra.io/legacy-rf-discovery-version'] : ''
+  - name: oldMarker
+    expression: >-
+      request.operation == 'UPDATE' && has(oldObject.metadata.annotations) &&
+      'k8ssandra.io/legacy-rf-discovery-version' in oldObject.metadata.annotations
+      ? oldObject.metadata.annotations['k8ssandra.io/legacy-rf-discovery-version'] : ''
+  validations:
+  - expression: "variables.marker == '' || variables.marker == 'v1'"
+    message: "Annotation k8ssandra.io/legacy-rf-discovery-version must be \"v1\" when set."
+    reason: Invalid
+  - expression: "request.operation != 'UPDATE' || variables.marker == variables.oldMarker"
+    message: >-
+      Annotation k8ssandra.io/legacy-rf-discovery-version enrols a cluster in legacy RF discovery
+      and can be set only when the K8ssandraCluster is created; it cannot be added, changed or removed afterwards.
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "k8ssandra-common.fullname" . }}-legacy-rf-enrolment
+  labels: {{ include "k8ssandra-common.labels" . | indent 4 }}
+spec:
+  policyName: {{ include "k8ssandra-common.fullname" . }}-legacy-rf-enrolment
+  validationActions: ["Deny"]
+{{- end }}

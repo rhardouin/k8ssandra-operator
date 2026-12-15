@@ -183,7 +183,7 @@ func assertRenderedSafety(t *testing.T, objects []*unstructured.Unstructured, ex
 	}
 	require.Contains(t, arguments, "--leader-elect")
 	assertPodWebhookSelector(t, objects, deployment)
-	assertK8ssandraWebhookPolicy(t, objects, expectClusterWebhooks)
+	assertLegacyRFEnrolmentPolicy(t, objects, expectClusterWebhooks)
 	assertWebhookPolicy(t, objects, "vk8ssandracluster.kb.io", expectClusterWebhooks)
 	assertControllerRBAC(t, objects)
 	assertLeaderElectionRBAC(t, objects, deployment)
@@ -366,15 +366,30 @@ func assertPodWebhookSelector(
 	require.False(t, selector.Matches(labels.Set(managerLabels)))
 }
 
-func assertK8ssandraWebhookPolicy(t *testing.T, objects []*unstructured.Unstructured, expected bool) {
+// assertLegacyRFEnrolmentPolicy checks that enrolment is opt-in: no mutating webhook stamps
+// the discovery marker, and the policy that freezes it after creation ships with the webhooks.
+func assertLegacyRFEnrolmentPolicy(t *testing.T, objects []*unstructured.Unstructured, expected bool) {
 	t.Helper()
-	webhook, found := findWebhook(t, objects, "mk8ssandracluster.kb.io")
-	require.Equal(t, expected, found)
-	if !found {
+	_, found := findWebhook(t, objects, "mk8ssandracluster.kb.io")
+	require.False(t, found, "the marker-stamping mutating webhook must not ship")
+	var policy, binding *unstructured.Unstructured
+	for _, object := range objects {
+		switch object.GetKind() {
+		case "ValidatingAdmissionPolicy":
+			policy = object
+		case "ValidatingAdmissionPolicyBinding":
+			binding = object
+		}
+	}
+	require.Equal(t, expected, policy != nil, "ValidatingAdmissionPolicy")
+	require.Equal(t, expected, binding != nil, "ValidatingAdmissionPolicyBinding")
+	if !expected {
 		return
 	}
-	require.Equal(t, "Fail", webhook["failurePolicy"])
-	require.NotContains(t, webhook, "objectSelector")
+	policyName, _, _ := unstructured.NestedString(binding.Object, "spec", "policyName")
+	require.Equal(t, policy.GetName(), policyName)
+	actions, _, _ := unstructured.NestedStringSlice(binding.Object, "spec", "validationActions")
+	require.Equal(t, []string{"Deny"}, actions)
 }
 
 func containerArguments(t *testing.T, deployment *unstructured.Unstructured) []string {
