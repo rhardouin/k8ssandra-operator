@@ -14,6 +14,7 @@ import (
 	"github.com/k8ssandra/k8ssandra-operator/pkg/cassandra"
 	"github.com/k8ssandra/k8ssandra-operator/pkg/clientcache"
 	"github.com/k8ssandra/k8ssandra-operator/pkg/config"
+	k8ssandralabels "github.com/k8ssandra/k8ssandra-operator/pkg/labels"
 	"github.com/k8ssandra/k8ssandra-operator/pkg/mocks"
 	testutils "github.com/k8ssandra/k8ssandra-operator/pkg/test"
 	"github.com/stretchr/testify/mock"
@@ -544,13 +545,21 @@ func TestLegacyRFDriftHoldsManagedDecommission(t *testing.T) {
 		return facade, nil
 	})
 	fakeClient, stored := persistLegacyRFTransitionCluster(t, cluster)
+	// Register cass-operator types, so that without the gate the decommission path runs as far as
+	// the Management API instead of failing on an unknown kind.
+	require.NoError(t, cassdcapi.AddToScheme(fakeClient.Scheme()))
 	reconciler, _ := legacyRFTransitionReconciler(fakeClient)
 	reconciler.ManagementApi = factory
 	reconciler.ClientCache = clientcache.New(fakeClient, fakeClient, fakeClient.Scheme())
 	cluster = stored
+	leaving := &cassdcapi.CassandraDatacenter{ObjectMeta: metav1.ObjectMeta{
+		Name: "leaving", Namespace: cluster.Namespace,
+		Labels: k8ssandralabels.CleanedUpByLabels(client.ObjectKeyFromObject(cluster)),
+	}}
+	require.NoError(t, fakeClient.Create(context.Background(), leaving))
 	datacenter := &cassdcapi.CassandraDatacenter{ObjectMeta: metav1.ObjectMeta{Name: "managed"}}
 
-	result := reconciler.checkSchemas(context.Background(), cluster, datacenter, nil, logr.Discard())
+	result := reconciler.checkSchemas(context.Background(), cluster, datacenter, fakeClient, logr.Discard())
 
 	require.NoError(t, result.GetError())
 	require.False(t, result.Completed())

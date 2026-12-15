@@ -496,3 +496,23 @@ func repositoryRoot(t *testing.T) string {
 	require.NoError(t, err)
 	return root
 }
+
+// The chart carries a hand-kept copy of config/legacy-rf/enrolment-policy.yaml: their policy
+// specs must stay identical.
+func TestLegacyRFEnrolmentPolicyCopiesMatch(t *testing.T) {
+	repository := repositoryRoot(t)
+	kustomized := renderObjects(t, repository, filepath.Join(repository, "bin", "kustomize"), "build", "config/legacy-rf")
+	rendered := renderHelm(t, repository, false, true)
+	policySpec := func(objects []*unstructured.Unstructured) map[string]interface{} {
+		for _, object := range objects {
+			if object.GetKind() == "ValidatingAdmissionPolicy" {
+				spec, _, err := unstructured.NestedMap(object.Object, "spec")
+				require.NoError(t, err)
+				return spec
+			}
+		}
+		t.Fatal("no ValidatingAdmissionPolicy rendered")
+		return nil
+	}
+	require.Equal(t, policySpec(kustomized), policySpec(rendered))
+}
