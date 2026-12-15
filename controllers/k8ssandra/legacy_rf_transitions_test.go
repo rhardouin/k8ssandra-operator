@@ -8,13 +8,18 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	cassdcapi "github.com/k8ssandra/cass-operator/apis/cassandra/v1beta1"
 	"github.com/k8ssandra/cass-operator/pkg/httphelper"
 	api "github.com/k8ssandra/k8ssandra-operator/apis/k8ssandra/v1alpha1"
+	"github.com/k8ssandra/k8ssandra-operator/pkg/cassandra"
+	"github.com/k8ssandra/k8ssandra-operator/pkg/clientcache"
 	"github.com/k8ssandra/k8ssandra-operator/pkg/config"
 	"github.com/k8ssandra/k8ssandra-operator/pkg/mocks"
+	testutils "github.com/k8ssandra/k8ssandra-operator/pkg/test"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -523,4 +528,33 @@ func TestLegacyRFRetiringLastDatacenterKeepsRequiredFields(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(encoded), `"observedExternalDatacenters":[]`)
 	require.Contains(t, string(encoded), `"systemAuth":{}`)
+}
+
+// Drift blocks the system keyspace DDL only, but the schema steps that rely on the system
+// keyspaces (a managed datacenter decommission here) wait until the replication is ready again.
+func TestLegacyRFDriftHoldsManagedDecommission(t *testing.T) {
+	cluster := markedLegacyRFSchemaCluster()
+	cluster.Spec.Cassandra.Datacenters = append(cluster.Spec.Cassandra.Datacenters[:0:0], cluster.Spec.Cassandra.Datacenters...)
+	cluster.Status.Datacenters["leaving"] = api.K8ssandraStatus{DecommissionProgress: api.DecommUpdatingReplication}
+	facade := new(mocks.ManagementApiFacade)
+	setLegacyRFReads(facade, map[string]string{"class": api.NetworkTopologyStrategyClass, "legacy": "3"})
+	factory := &testutils.FakeManagementApiFactory{}
+	factory.SetT(t)
+	factory.SetAdapter(func(context.Context, *cassdcapi.CassandraDatacenter, client.Client, logr.Logger) (cassandra.ManagementApiFacade, error) {
+		return facade, nil
+	})
+	fakeClient, stored := persistLegacyRFTransitionCluster(t, cluster)
+	reconciler, _ := legacyRFTransitionReconciler(fakeClient)
+	reconciler.ManagementApi = factory
+	reconciler.ClientCache = clientcache.New(fakeClient, fakeClient, fakeClient.Scheme())
+	cluster = stored
+	datacenter := &cassdcapi.CassandraDatacenter{ObjectMeta: metav1.ObjectMeta{Name: "managed"}}
+
+	result := reconciler.checkSchemas(context.Background(), cluster, datacenter, nil, logr.Discard())
+
+	require.NoError(t, result.GetError())
+	require.False(t, result.Completed())
+	require.Equal(t, string(api.LegacyRFReasonExternalReplicationDrift), legacyRFSchemaCondition(cluster).Reason)
+	require.Equal(t, api.DecommUpdatingReplication, cluster.Status.Datacenters["leaving"].DecommissionProgress)
+	facade.AssertNotCalled(t, "ListKeyspaces", mock.Anything)
 }

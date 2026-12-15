@@ -47,6 +47,14 @@ func (r *K8ssandraClusterReconciler) checkSchemas(
 		return recResult
 	}
 
+	// While the legacy system keyspace replication drifted or a request on it was refused, the
+	// system keyspaces are left alone; topology changes that rely on them (managed datacenter
+	// decommission, rebuild) and the Reaper schema wait as well. The rest of the reconcile goes on.
+	if legacyRFDiscoveryGoverns(kc) && kc.Status.GetConditionStatus(api.SystemKeyspaceReplicationReady) == corev1.ConditionFalse {
+		logger.Info("Legacy system keyspace replication is not ready; skipping the remaining schema steps")
+		return result.Continue()
+	}
+
 	// we only want to reconcile the Reaper schema if we're deploying Reaper together with k8ssandra cluster
 	// otherwise we just register the k8ssandra cluster with an external reaper (happens after reconciling the DCs)
 	if kc.Spec.Reaper != nil && !kc.Spec.Reaper.HasReaperRef() {
