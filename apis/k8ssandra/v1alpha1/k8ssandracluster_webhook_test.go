@@ -22,8 +22,8 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"strings"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,10 +39,10 @@ import (
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	k8sunstructured "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"sigs.k8s.io/yaml"
 	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
+	"sigs.k8s.io/yaml"
 
 	//+kubebuilder:scaffold:imports
 	corev1 "k8s.io/api/core/v1"
@@ -228,6 +228,53 @@ func TestValidateLegacyRFDiscoveryEnforcesSeedLimit(t *testing.T) {
 
 	cluster.Spec.Cassandra.AdditionalSeeds = seeds
 	require.ErrorContains(t, validateLegacyRFDiscovery(cluster), "at most 32")
+}
+
+func TestValidateLegacyReplicationRequests(t *testing.T) {
+	newCluster := func(retire ...string) *K8ssandraCluster {
+		return &K8ssandraCluster{
+			ObjectMeta: metav1.ObjectMeta{
+				Annotations: map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryMarkerVersion},
+			},
+			Spec: K8ssandraClusterSpec{Cassandra: &CassandraClusterTemplate{
+				Datacenters: []CassandraDatacenterTemplate{
+					{Meta: EmbeddedObjectMeta{Name: "dc1"}},
+					{Meta: EmbeddedObjectMeta{Name: "dc2-resource"}, DatacenterOptions: DatacenterOptions{DatacenterName: "dc2"}},
+				},
+				LegacyReplication: &LegacyReplicationRequests{RetireDatacenters: retire},
+			}},
+		}
+	}
+
+	require.NoError(t, validateLegacyReplicationRequests(&K8ssandraCluster{}))
+	require.NoError(t, validateLegacyReplicationRequests(&K8ssandraCluster{
+		Spec: K8ssandraClusterSpec{Cassandra: &CassandraClusterTemplate{}},
+	}), "no request needs no enrolment")
+	require.NoError(t, validateLegacyReplicationRequests(newCluster("legacy-a", "legacy-b", "dc2-resource")))
+	require.NoError(t, validateLegacyReplicationRequests(newCluster()))
+
+	unmarked := newCluster("legacy-a")
+	unmarked.Annotations = nil
+	require.ErrorContains(t, validateLegacyReplicationRequests(unmarked), "requires a cluster enrolled")
+	acceptOnly := newCluster()
+	acceptOnly.Annotations = nil
+	acceptOnly.Spec.Cassandra.LegacyReplication = &LegacyReplicationRequests{AcceptLiveReplication: "CHG-1"}
+	require.ErrorContains(t, validateLegacyReplicationRequests(acceptOnly), "requires a cluster enrolled")
+
+	for name, test := range map[string]struct {
+		retire   []string
+		contains string
+	}{
+		"empty name":               {[]string{"legacy-a", ""}, "retireDatacenters[1] must be a datacenter name"},
+		"padded name":              {[]string{" legacy-a"}, "retireDatacenters[0] must be a datacenter name"},
+		"duplicate name":           {[]string{"legacy-a", "legacy-a"}, `lists "legacy-a" twice`},
+		"managed name":             {[]string{"dc1"}, `managed datacenter "dc1"`},
+		"managed name by override": {[]string{"dc2"}, `managed datacenter "dc2"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorContains(t, validateLegacyReplicationRequests(newCluster(test.retire...)), test.contains)
+		})
+	}
 }
 
 // Clusters created before this feature carry no discovery marker. additionalSeeds has always
