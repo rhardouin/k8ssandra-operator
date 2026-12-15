@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -112,8 +113,10 @@ func runLegacyRFRetirementAndRelease(
 	afterRelease := captureLegacyRFSettledState(t, ctx, f, namespace, cluster, source, targetPod)
 	require.Equal(t, beforeRelease.PodUID, afterRelease.PodUID, "the release restarted the target pod")
 	require.Equal(t, beforeRelease.RestartCount, afterRelease.RestartCount, "the release restarted Cassandra")
-	require.Equal(t, beforeRelease.DatacenterGen, afterRelease.DatacenterGen, "the release changed the CassandraDatacenter")
-	require.Equal(t, beforeRelease.DatacenterHash, afterRelease.DatacenterHash, "the release changed the CassandraDatacenter")
+	// The release stops copying the accepted legacy seeds into the CassandraDatacenter, as stock
+	// never sets them there; nothing else in its spec may change.
+	require.Equal(t, beforeRelease.DatacenterSpec, afterRelease.DatacenterSpec,
+		"the release changed the CassandraDatacenter beyond its additionalSeeds")
 	for _, keyspace := range []string{api.SystemAuthKeyspace, api.SystemTracesKeyspace, api.SystemDistributedKeyspace} {
 		waitForLegacyRFLiveReplication(t, ctx, f, namespace, source, targetPod, keyspace, map[string]int32{managedDC: 1})
 	}
@@ -147,6 +150,8 @@ type legacyRFSettledState struct {
 	SystemTraces      string
 	SystemDistributed string
 	RequiresUpdate    corev1.ConditionStatus
+	// DatacenterSpec is the CassandraDatacenter spec without additionalSeeds, as JSON.
+	DatacenterSpec string
 }
 
 func captureLegacyRFSettledState(
@@ -177,7 +182,12 @@ func captureLegacyRFSettledState(
 	replication := func(keyspace string) string {
 		return query(fmt.Sprintf("SELECT replication FROM system_schema.keyspaces WHERE keyspace_name = '%s'", keyspace))
 	}
+	spec := dc.Spec.DeepCopy()
+	spec.AdditionalSeeds = nil
+	specJSON, err := json.Marshal(spec)
+	require.NoError(t, err)
 	return legacyRFSettledState{
+		DatacenterSpec:    string(specJSON),
 		SchemaVersion:     query("SELECT schema_version FROM system.local"),
 		DatacenterGen:     dc.Generation,
 		DatacenterHash:    dc.Annotations["k8ssandra.io/resource-hash"],
