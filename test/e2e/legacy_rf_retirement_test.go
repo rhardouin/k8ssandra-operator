@@ -16,6 +16,7 @@ import (
 	"github.com/k8ssandra/k8ssandra-operator/test/kubectl"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -129,6 +130,7 @@ func runLegacyRFRetirementAndRelease(
 	after := captureLegacyRFSettledState(t, ctx, f, namespace, cluster, source, targetPod)
 	require.Equal(t, before, after, "swap to the stock operator changed the cluster")
 	logs := stockOperatorLogs(t, f, namespace)
+	require.Contains(t, logs, "Finished reconciling the k8ssandracluster", "the stock operator never completed a reconcile")
 	require.NotContains(t, logs, "successfully altered", "stock operator issued an ALTER after the swap")
 	require.NotContains(t, logs, "has wrong replication", "stock operator found replication to fix after the swap")
 	logLegacyRFStep(evidence, "swap to stock v1.35.0", "no ALTER, no restart, no CassandraDatacenter change")
@@ -383,7 +385,8 @@ func swapToStockOperator(t *testing.T, ctx context.Context, f *framework.E2eFram
 }
 
 func waitForStockReconcile(t *testing.T, ctx context.Context, writer client.Client, key client.ObjectKey) {
-	// A metadata-only change makes the stock operator reconcile without a spec change.
+	// An annotation change makes the stock operator reconcile without a spec change: its
+	// predicate reacts to generation and annotation changes, not to labels.
 	// Retry while the new operator's admission webhook is not routable yet.
 	require.NoError(t, wait.PollUntilContextTimeout(ctx, 5*time.Second, 3*time.Minute, true, func(ctx context.Context) (bool, error) {
 		cluster := &api.K8ssandraCluster{}
@@ -391,10 +394,7 @@ func waitForStockReconcile(t *testing.T, ctx context.Context, writer client.Clie
 			return false, nil
 		}
 		base := cluster.DeepCopy()
-		if cluster.Labels == nil {
-			cluster.Labels = map[string]string{}
-		}
-		cluster.Labels["e2e.k8ssandra.io/stock-swap"] = "true"
+		metav1.SetMetaDataAnnotation(&cluster.ObjectMeta, "e2e.k8ssandra.io/stock-swap", time.Now().UTC().Format(time.RFC3339))
 		return writer.Patch(ctx, cluster, client.MergeFrom(base)) == nil, nil
 	}))
 }

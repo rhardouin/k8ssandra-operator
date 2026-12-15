@@ -37,11 +37,12 @@ var legacyRFSystemReplication = api.LegacySystemKeyspaceReplication{
 }
 
 type legacyRFCassandraScenario struct {
-	Name       string
-	Fixture    string
-	Version    string
-	Annotation bool
-	SourceAuth bool
+	Name    string
+	Fixture string
+	Version string
+	// PreAcceptance checks that no managed state exists while the source is unreachable.
+	PreAcceptance bool
+	SourceAuth    bool
 	// Retire runs the legacy datacenter retirement, the release and the swap to stock.
 	Retire bool
 }
@@ -91,7 +92,7 @@ func legacyRFCassandra40(t *testing.T, ctx context.Context, namespace string, f 
 
 func legacyRFCassandra41(t *testing.T, ctx context.Context, namespace string, f *framework.E2eFramework) {
 	runLegacyRFCassandraLifecycle(t, ctx, namespace, f, legacyRFCassandraScenario{
-		Name: "LegacyRFDiscoveryFrom4.1Cluster", Fixture: "legacy-rf-discovery-4.1", Version: "4.1.9", Annotation: true, Retire: true,
+		Name: "LegacyRFDiscoveryFrom4.1Cluster", Fixture: "legacy-rf-discovery-4.1", Version: "4.1.9", PreAcceptance: true, Retire: true,
 	})
 }
 
@@ -127,11 +128,11 @@ func runLegacyRFCassandraLifecycle(
 	recordLegacyRFSourceAlters(evidence)
 	recordLegacyRFSourceRows(t, ctx, namespace, f, source, evidence)
 	cluster := loadLegacyRFTarget(t, namespace, f.DataPlaneContexts[0], scenario, source)
-	if scenario.Annotation {
+	if scenario.PreAcceptance {
 		setLegacyRFSourceServiceEnabled(t, ctx, namespace, f, source, false)
 	}
 	require.NoError(t, f.Client.Create(ctx, cluster))
-	if scenario.Annotation {
+	if scenario.PreAcceptance {
 		preAcceptance := waitForLegacyRFPreAcceptanceJob(t, ctx, namespace, f, cluster)
 		assertLegacyRFPreAcceptanceBoundary(t, ctx, namespace, f, preAcceptance)
 		setLegacyRFSourceServiceEnabled(t, ctx, namespace, f, source, true)
@@ -140,7 +141,7 @@ func runLegacyRFCassandraLifecycle(
 	assertLegacyRFAcceptedSnapshot(t, accepted, source, scenario, evidence)
 	targetPod := waitForLegacyRFTargetReady(t, ctx, namespace, f, cluster)
 	evidence.TargetImage = containerImage(t, targetPod, "cassandra")
-	assertLegacyRFBootstrapInput(t, ctx, namespace, f, cluster, scenario.Annotation)
+	assertLegacyRFBootstrapInput(t, ctx, namespace, f, cluster)
 	assertLegacyRFSourceRowsAfterBootstrap(t, ctx, namespace, f, source, cluster, evidence)
 	runLegacyRFPostReadySchema(t, ctx, namespace, f, source, cluster, evidence)
 	collectLegacyRFLiveEvidence(t, ctx, namespace, f, accepted, evidence)
@@ -507,7 +508,6 @@ func assertLegacyRFBootstrapInput(
 	namespace string,
 	f *framework.E2eFramework,
 	cluster *api.K8ssandraCluster,
-	annotationPresent bool,
 ) {
 	dcName := cluster.Spec.Cassandra.Datacenters[0].Meta.Name
 	dc := &cassdcapi.CassandraDatacenter{}
@@ -519,7 +519,6 @@ func assertLegacyRFBootstrapInput(
 	current := &api.K8ssandraCluster{}
 	require.NoError(t, f.Client.Get(ctx, client.ObjectKeyFromObject(cluster), current))
 	require.JSONEq(t, fmt.Sprintf(`{%q:1}`, dc.DatacenterName()), current.Annotations[api.InitialSystemReplicationAnnotation])
-	_ = annotationPresent
 }
 
 func assertLegacyRFAcceptedSnapshot(
