@@ -1,7 +1,10 @@
 # Opt-in enrolment in legacy system keyspace replication discovery.
 # The k8ssandra.io/legacy-rf-discovery-version annotation is set by the owner when the
-# K8ssandraCluster is created, and only then. This policy runs in the API server, so it holds
-# even when the operator and its webhooks are down. Requires Kubernetes 1.30 or later.
+# K8ssandraCluster is created, and only then: "v1" enrols the cluster, "none" keeps stock
+# behaviour. A cluster created with additionalSeeds must carry one of them, so that a forgotten
+# annotation cannot let stock overwrite a legacy cluster's system keyspace replication.
+# This policy runs in the API server, so it holds even when the operator and its webhooks are
+# down. Requires Kubernetes 1.30 or later.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -26,8 +29,17 @@ spec:
       'k8ssandra.io/legacy-rf-discovery-version' in oldObject.metadata.annotations
       ? oldObject.metadata.annotations['k8ssandra.io/legacy-rf-discovery-version'] : ''
   validations:
-  - expression: "variables.marker == '' || variables.marker == 'v1'"
-    message: "Annotation k8ssandra.io/legacy-rf-discovery-version must be \"v1\" when set."
+  - expression: "variables.marker in ['', 'v1', 'none']"
+    message: "Annotation k8ssandra.io/legacy-rf-discovery-version must be \"v1\" or \"none\" when set."
+    reason: Invalid
+  - expression: >-
+      request.operation != 'CREATE' || variables.marker != '' ||
+      !has(object.spec.cassandra) || !has(object.spec.cassandra.additionalSeeds) ||
+      size(object.spec.cassandra.additionalSeeds) == 0
+    message: >-
+      A K8ssandraCluster created with additionalSeeds must state whether it joins a legacy cluster
+      whose system keyspace replication must be preserved: set annotation
+      k8ssandra.io/legacy-rf-discovery-version to "v1" (preserve it) or "none" (stock behaviour).
     reason: Invalid
   - expression: "request.operation != 'UPDATE' || variables.marker == variables.oldMarker"
     message: >-

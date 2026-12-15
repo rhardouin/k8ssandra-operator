@@ -17,6 +17,9 @@ const (
 
 	LegacyRFDiscoveryMarkerAnnotation = "k8ssandra.io/legacy-rf-discovery-version"
 	LegacyRFDiscoveryMarkerVersion    = "v1"
+	// LegacyRFDiscoveryOptOut is the marker value of a cluster created with additionalSeeds that
+	// explicitly follows stock behaviour.
+	LegacyRFDiscoveryOptOut = "none"
 	LegacyRFDiscoveryProtocolVersion  = "v1"
 	LegacyRFDiscoveryMaxResultBytes   = 1 << 20
 	LegacyRFDiscoveryMaxSeeds         = 32

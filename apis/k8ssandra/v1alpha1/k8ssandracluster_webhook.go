@@ -215,6 +215,11 @@ func validateStatefulsetNameSize(r *K8ssandraCluster) error {
 func (v *K8ssandraClusterCustomValidator) ValidateUpdate(ctx context.Context, oldCluster *K8ssandraCluster, newCluster *K8ssandraCluster) (admission.Warnings, error) {
 	webhookLog.Info("validate K8ssandraCluster update", "K8ssandraCluster", newCluster.Name)
 
+	// Second layer behind the k8ssandra-legacy-rf-enrolment ValidatingAdmissionPolicy.
+	if oldCluster.GetAnnotations()[LegacyRFDiscoveryMarkerAnnotation] != newCluster.GetAnnotations()[LegacyRFDiscoveryMarkerAnnotation] {
+		return nil, errors.New("annotation " + LegacyRFDiscoveryMarkerAnnotation + " is immutable")
+	}
+
 	if err := v.validateCluster(newCluster); err != nil {
 		return nil, err
 	}
@@ -256,9 +261,10 @@ func (v *K8ssandraClusterCustomValidator) ValidateUpdate(ctx context.Context, ol
 
 func validateLegacyRFDiscovery(cluster *K8ssandraCluster) error {
 	marker, marked := cluster.GetAnnotations()[LegacyRFDiscoveryMarkerAnnotation]
-	if marked && marker != LegacyRFDiscoveryMarkerVersion {
-		return fmt.Errorf("discovery marker must equal supported version %q", LegacyRFDiscoveryMarkerVersion)
+	if marked && marker != LegacyRFDiscoveryMarkerVersion && marker != LegacyRFDiscoveryOptOut {
+		return fmt.Errorf("discovery marker must be %q or %q", LegacyRFDiscoveryMarkerVersion, LegacyRFDiscoveryOptOut)
 	}
+	marked = marked && marker == LegacyRFDiscoveryMarkerVersion
 	if cluster.Spec.Cassandra == nil {
 		return nil
 	}
@@ -298,7 +304,7 @@ func validateLegacyReplicationRequests(cluster *K8ssandraCluster) error {
 	if cluster.Spec.Cassandra == nil || cluster.Spec.Cassandra.LegacyReplication == nil {
 		return nil
 	}
-	if _, marked := cluster.GetAnnotations()[LegacyRFDiscoveryMarkerAnnotation]; !marked {
+	if cluster.GetAnnotations()[LegacyRFDiscoveryMarkerAnnotation] != LegacyRFDiscoveryMarkerVersion {
 		return errors.New("spec.cassandra.legacyReplication requires a cluster enrolled in legacy RF discovery")
 	}
 	managed := map[string]struct{}{}

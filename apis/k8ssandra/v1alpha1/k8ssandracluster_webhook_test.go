@@ -380,15 +380,25 @@ func waitForLegacyRFEnrolmentPolicy(required *require.Assertions, cluster *K8ssa
 	}, 30*time.Second, 500*time.Millisecond)
 }
 
-// Enrolment is opt-in: a cluster created without the marker is not enrolled, and the owner
-// enrols a cluster by setting the marker at creation.
+// Enrolment is opt-in but explicit: a cluster created with additionalSeeds must say "v1"
+// (enrolled) or "none" (stock behaviour); a forgotten annotation is refused.
 func testLegacyRFOptInCreate(t *testing.T) {
 	required := require.New(t)
 	createNamespace(required, "legacy-rf-create")
-	plain := createMinimalClusterObj("legacy-rf-plain", "legacy-rf-create")
-	plain.Spec.Cassandra.AdditionalSeeds = []string{"seed-1.legacy.example.test"}
-	required.NoError(k8sClient.Create(ctx, plain))
-	required.NotContains(plain.Annotations, LegacyRFDiscoveryMarkerAnnotation)
+	forgotten := createMinimalClusterObj("legacy-rf-forgotten", "legacy-rf-create")
+	forgotten.Spec.Cassandra.AdditionalSeeds = []string{"192.0.2.10"}
+	err := k8sClient.Create(ctx, forgotten)
+	required.Error(err)
+	required.Contains(err.Error(), "must state whether it joins a legacy cluster")
+
+	stock := createMinimalClusterObj("legacy-rf-stock", "legacy-rf-create")
+	stock.Annotations = map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryOptOut}
+	stock.Spec.Cassandra.AdditionalSeeds = []string{"seed-1.legacy.example.test"}
+	required.NoError(k8sClient.Create(ctx, stock))
+
+	noSeeds := createMinimalClusterObj("legacy-rf-no-seeds", "legacy-rf-create")
+	required.NoError(k8sClient.Create(ctx, noSeeds))
+	required.NotContains(noSeeds.Annotations, LegacyRFDiscoveryMarkerAnnotation)
 
 	enrolled := createMinimalClusterObj("legacy-rf-enrolled", "legacy-rf-create")
 	enrolled.Annotations = map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryMarkerVersion}
@@ -1170,4 +1180,23 @@ func TestValidateMedusaMetricsPort(t *testing.T) {
 	require.ErrorContains(t, validate(medusaapi.Service{MetricsPort: 50051}), "gRPC port")
 	require.ErrorContains(t, validate(medusaapi.Service{MetricsPort: 55055, GrpcPort: 55055}), "gRPC port")
 	require.ErrorContains(t, validate(medusaapi.Service{GrpcPort: 9500}), "gRPC port")
+}
+
+func TestValidateUpdateKeepsLegacyRFMarkerImmutable(t *testing.T) {
+	validator := &K8ssandraClusterCustomValidator{}
+	oldCluster := createMinimalClusterObj("immutable", "immutable")
+	newCluster := oldCluster.DeepCopy()
+	newCluster.Annotations = map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryMarkerVersion}
+	_, err := validator.ValidateUpdate(context.Background(), oldCluster, newCluster)
+	require.ErrorContains(t, err, "is immutable")
+}
+
+func TestLegacyRFOptOutIsNotEnrolled(t *testing.T) {
+	cluster := createMinimalClusterObj("stock", "stock")
+	cluster.Annotations = map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryOptOut}
+	cluster.Spec.Cassandra.AdditionalSeeds = []string{"seed.example.test"}
+	cluster.Spec.SecretsProvider = "external"
+	require.NoError(t, validateLegacyRFDiscovery(cluster))
+	cluster.Spec.Cassandra.LegacyReplication = &LegacyReplicationRequests{RetireDatacenters: []string{"dc0"}}
+	require.Error(t, validateLegacyReplicationRequests(cluster))
 }

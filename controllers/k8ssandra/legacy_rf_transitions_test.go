@@ -558,3 +558,12 @@ func TestLegacyRFDriftHoldsManagedDecommission(t *testing.T) {
 	require.Equal(t, api.DecommUpdatingReplication, cluster.Status.Datacenters["leaving"].DecommissionProgress)
 	facade.AssertNotCalled(t, "ListKeyspaces", mock.Anything)
 }
+
+func TestLegacyRFOptOutMarkerDoesNotQualify(t *testing.T) {
+	cluster := markedLegacyRFSchemaCluster()
+	cluster.Status.LegacyRFDiscovery = nil
+	require.True(t, legacyRFDiscoveryQualifies(cluster))
+	cluster.Annotations[api.LegacyRFDiscoveryMarkerAnnotation] = api.LegacyRFDiscoveryOptOut
+	require.False(t, legacyRFDiscoveryQualifies(cluster))
+	require.Equal(t, api.LegacyRFDiscoveryPhaseNotRequired, DecideLegacyRFDiscovery(cluster, false, nil).Phase)
+}

@@ -149,6 +149,7 @@ func renderHelm(t *testing.T, repository string, clusterScope, controlPlane bool
 		"--set", "global.clusterScopedResources=true",
 		"--set-string", `global.commonLabels.app\.kubernetes\.io/created-by=cass-operator`,
 		"--set", fmt.Sprintf("controlPlane=%t", controlPlane),
+		"--api-versions", "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy",
 	}
 	return renderObjects(t, repository, "helm", arguments...)
 }

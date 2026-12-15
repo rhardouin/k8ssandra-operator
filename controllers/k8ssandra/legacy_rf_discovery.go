@@ -102,7 +102,7 @@ func legacyRFDiscoveryQualifies(cluster *api.K8ssandraCluster) bool {
 		return false
 	}
 	marker, found := cluster.Annotations[api.LegacyRFDiscoveryMarkerAnnotation]
-	return found && marker != ""
+	return found && marker != "" && marker != api.LegacyRFDiscoveryOptOut
 }
 
 // legacyRFDiscoveryGoverns reports whether the discovery contract owns this cluster's bootstrap

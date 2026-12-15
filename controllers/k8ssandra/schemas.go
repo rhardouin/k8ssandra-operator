@@ -122,12 +122,14 @@ func (r *K8ssandraClusterReconciler) checkInitialSystemReplication(
 	ctx context.Context,
 	kc *api.K8ssandraCluster,
 	logger logr.Logger) (cassandra.SystemReplication, error) {
-	// Enrolled clusters take the stock path too: the JVM option derived from this annotation only
-	// sets the replication of system keyspaces Cassandra creates. Cassandra 4.0 writes it with
-	// timestamp 0, so any ALTER wins, and 4.1 and later keep the parameters of an existing
-	// keyspace; the legacy replication, set by ALTER since it uses NetworkTopologyStrategy, is
-	// never changed. Setting it from the start makes the later release and swap to stock free of
-	// a CassandraDatacenter update.
+	// Enrolled clusters take the stock path too, so that the release and the swap to stock bring
+	// no CassandraDatacenter update. The JVM option derived from this annotation replaces the
+	// replication Cassandra uses for the three system keyspaces it creates. For an existing
+	// keyspace, Cassandra 4.0 writes it at timestamp 0, so a replication set by ALTER wins, and
+	// 4.1 keeps the parameters of a keyspace the node already holds. A legacy replication that
+	// was never ALTERed, or a 4.1 seed node setting up these keyspaces before it pulled the
+	// schema, are not covered by these rules; legacy clusters use NetworkTopologyStrategy, set by
+	// ALTER, and managed nodes join through the legacy seeds.
 	replication := make(map[string]int)
 	if val := annotations.GetAnnotation(kc, api.InitialSystemReplicationAnnotation); val != "" {
 		if err := json.Unmarshal([]byte(val), &replication); err == nil {

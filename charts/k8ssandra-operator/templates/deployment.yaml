@@ -54,6 +54,10 @@ spec:
         {{- end }}
         - name: K8SSANDRA_CONTROL_PLANE
           value: {{ .Values.controlPlane | quote }}
+        {{- with .Values.legacyRFDiscoveryContexts }}
+        - name: LEGACY_RF_DISCOVERY_CONTEXTS
+          value: {{ . | quote }}
+        {{- end }}
         - name: SERVICE_ACCOUNT_NAME
           valueFrom:
             fieldRef:
