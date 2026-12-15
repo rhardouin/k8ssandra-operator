@@ -539,9 +539,8 @@ func assertLegacyRFAcceptedSnapshot(
 	require.Equal(t, api.LegacyRFEndpointAttemptAccepted, snapshot.AttemptTrace[1].Outcome)
 	require.Equal(t, api.LegacyRFEndpointAttemptSkipped, snapshot.AttemptTrace[2].Outcome)
 	require.Equal(t, api.LegacyRFReasonContactUnreachable, snapshot.AttemptTrace[0].Reason)
-	if scenario.Annotation {
-		require.Equal(t, `{"sentinel":99}`, cluster.Annotations[api.InitialSystemReplicationAnnotation])
-	}
+	// The initial system replication annotation is checked once the target is created
+	// (assertLegacyRFBootstrapInput): it may be written after the acceptance.
 	evidence.AcceptedEndpoint = snapshot.AuthoritativeEndpoint
 	evidence.SkippedEndpoints = []string{snapshot.AttemptTrace[2].Endpoint}
 	for _, attempt := range snapshot.AttemptTrace {
