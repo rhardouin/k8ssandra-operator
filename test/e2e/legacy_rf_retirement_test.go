@@ -384,14 +384,19 @@ func swapToStockOperator(t *testing.T, ctx context.Context, f *framework.E2eFram
 
 func waitForStockReconcile(t *testing.T, ctx context.Context, writer client.Client, key client.ObjectKey) {
 	// A metadata-only change makes the stock operator reconcile without a spec change.
-	cluster := &api.K8ssandraCluster{}
-	require.NoError(t, writer.Get(ctx, key, cluster))
-	base := cluster.DeepCopy()
-	if cluster.Labels == nil {
-		cluster.Labels = map[string]string{}
-	}
-	cluster.Labels["e2e.k8ssandra.io/stock-swap"] = "true"
-	require.NoError(t, writer.Patch(ctx, cluster, client.MergeFrom(base)))
+	// Retry while the new operator's admission webhook is not routable yet.
+	require.NoError(t, wait.PollUntilContextTimeout(ctx, 5*time.Second, 3*time.Minute, true, func(ctx context.Context) (bool, error) {
+		cluster := &api.K8ssandraCluster{}
+		if err := writer.Get(ctx, key, cluster); err != nil {
+			return false, nil
+		}
+		base := cluster.DeepCopy()
+		if cluster.Labels == nil {
+			cluster.Labels = map[string]string{}
+		}
+		cluster.Labels["e2e.k8ssandra.io/stock-swap"] = "true"
+		return writer.Patch(ctx, cluster, client.MergeFrom(base)) == nil, nil
+	}))
 }
 
 func stockOperatorLogs(t *testing.T, f *framework.E2eFramework, namespace string) string {
