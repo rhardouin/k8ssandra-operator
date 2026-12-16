@@ -12,6 +12,8 @@ on:
     branches:
       - main
       - 'release/**'
+      # PRs of this fork target a branch at the upstream release they are rebased on.
+      - 'base/**'
     paths-ignore:
       - 'docs/**'
       - 'CHANGELOG/**'
