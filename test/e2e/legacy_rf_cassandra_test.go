@@ -592,16 +592,18 @@ func runLegacyRFPostReadySchema(
 	}
 
 	managedDrift := mergeLegacyRFTestReplication(legacyRFSystemReplication.SystemAuth, managedDC, 2)
+	// The test sets the managed RF to 2; only the operator sets it back to 1. Comparing schema
+	// versions instead would race with the operator's periodic recheck, which can revert the
+	// drift before the test reads the schema version.
 	alterLegacyRFKeyspace(t, ctx, namespace, f, source, api.SystemAuthKeyspace, managedDrift, source.Auth)
-	schemaAfterManagedDrift := queryLegacyRFSchemaVersion(t, ctx, namespace, f, source, source.Auth)
 	triggerLegacyRFReconcile(t, ctx, f.Client, client.ObjectKeyFromObject(cluster))
+	var reverted string
 	require.NoError(t, wait.PollUntilContextTimeout(ctx, 5*time.Second, 5*time.Minute, true,
 		func(context.Context) (bool, error) {
-			output := queryLegacyRFReplication(t, ctx, namespace, f, source, api.SystemAuthKeyspace, source.Auth)
-			return strings.Contains(output, fmt.Sprintf("'%s': '1'", managedDC)), nil
-		}))
-	require.NotEqual(t, schemaAfterManagedDrift, queryLegacyRFSchemaVersion(t, ctx, namespace, f, source, source.Auth),
-		"managed-only reconciliation did not execute ALTER")
+			reverted = queryLegacyRFReplication(t, ctx, namespace, f, source, api.SystemAuthKeyspace, source.Auth)
+			return strings.Contains(reverted, fmt.Sprintf("'%s': '1'", managedDC)), nil
+		}), "managed-only reconciliation did not execute ALTER")
+	assertLegacyRFReplicationOutput(t, reverted, legacyRFSystemReplication.SystemAuth, managedDC)
 	evidence.Operations = append(evidence.Operations, legacyRFOperationEvidence{At: time.Now().UTC(),
 		Operation: "managed-only ALTER", Keyspace: api.SystemAuthKeyspace, Outcome: "external entries preserved"})
 }
