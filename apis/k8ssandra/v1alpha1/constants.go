@@ -19,10 +19,10 @@ const (
 	LegacyRFDiscoveryMarkerVersion    = "v1"
 	// LegacyRFDiscoveryOptOut is the marker value of a cluster created with additionalSeeds that
 	// explicitly follows stock behaviour.
-	LegacyRFDiscoveryOptOut = "none"
-	LegacyRFDiscoveryProtocolVersion  = "v1"
-	LegacyRFDiscoveryMaxResultBytes   = 1 << 20
-	LegacyRFDiscoveryMaxSeeds         = 32
+	LegacyRFDiscoveryOptOut          = "none"
+	LegacyRFDiscoveryProtocolVersion = "v1"
+	LegacyRFDiscoveryMaxResultBytes  = 1 << 20
+	LegacyRFDiscoveryMaxSeeds        = 32
 
 	SystemAuthKeyspace        = "system_auth"
 	SystemTracesKeyspace      = "system_traces"
