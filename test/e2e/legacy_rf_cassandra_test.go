@@ -318,7 +318,9 @@ func newLegacyRFSourceDatacenter(
 			AllowMultipleNodesPerWorker: true,
 			Resources: corev1.ResourceRequirements{
 				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("1Gi")},
-				Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("1Gi")},
+				// The 512M pre-touched heap, the Management API JVM and nodetool must fit: 1Gi got the
+				// source containers killed on CI runners.
+				Limits: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("2Gi")},
 			},
 			Networking: &cassdcapi.NetworkingConfig{HostNetwork: false},
 			StorageConfig: cassdcapi.StorageConfig{CassandraDataVolumeClaimSpec: &corev1.PersistentVolumeClaimSpec{

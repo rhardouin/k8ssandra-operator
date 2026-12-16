@@ -84,7 +84,7 @@ func runLegacyRFRetirementAndRelease(
 		triggerLegacyRFReconcile(t, ctx, f.Client, key)
 		waitForLegacyRFSchemaConditionReason(t, ctx, f.Client, key, string(api.LegacyRFReasonLegacyDatacenterInRing))
 		logLegacyRFStep(evidence, "retire legacy-b", "refused: nodes in ring")
-		decommissionLegacyRFSourceDatacenter(t, ctx, f, namespace, "legacy-b")
+		decommissionLegacyRFSourceDatacenter(t, ctx, f, namespace, "legacy-b", targetPod)
 		triggerLegacyRFReconcile(t, ctx, f.Client, key)
 	} else {
 		triggerLegacyRFReconcile(t, ctx, f.Client, key)
@@ -98,12 +98,12 @@ func runLegacyRFRetirementAndRelease(
 		map[string]int32{managedDC: 1})
 	logLegacyRFStep(evidence, "retire legacy-b", "accepted: revision 1")
 	if !ringExitFirst {
-		decommissionLegacyRFSourceDatacenter(t, ctx, f, namespace, "legacy-b")
+		decommissionLegacyRFSourceDatacenter(t, ctx, f, namespace, "legacy-b", targetPod)
 	}
 
 	// 3. Retire legacy-a, the last legacy datacenter: the operator then releases the cluster.
 	if ringExitFirst {
-		decommissionLegacyRFSourceDatacenter(t, ctx, f, namespace, "legacy-a")
+		decommissionLegacyRFSourceDatacenter(t, ctx, f, namespace, "legacy-a", targetPod)
 	}
 	beforeRelease := captureLegacyRFSettledState(t, ctx, f, namespace, cluster, source, targetPod)
 	requestLegacyRFRetirement(t, ctx, f.Client, key, "legacy-b", "legacy-a")
@@ -122,7 +122,7 @@ func runLegacyRFRetirementAndRelease(
 	}
 	logLegacyRFStep(evidence, "retire legacy-a", "accepted and released")
 	if !ringExitFirst {
-		decommissionLegacyRFSourceDatacenter(t, ctx, f, namespace, "legacy-a")
+		decommissionLegacyRFSourceDatacenter(t, ctx, f, namespace, "legacy-a", targetPod)
 	}
 
 	// 4. Let the fork settle on the stock code path, then swap to the stock operator.
@@ -355,19 +355,19 @@ func legacyRFExecCql(ctx context.Context, f *framework.E2eFramework, namespace s
 // decommissionLegacyRFSourceDatacenter decommissions the single node of a legacy datacenter
 // (--force, since the remaining nodes may hold fewer replicas than its RFs) and deletes its
 // CassandraDatacenter so that cass-operator does not restart it.
-func decommissionLegacyRFSourceDatacenter(t *testing.T, ctx context.Context, f *framework.E2eFramework, namespace, dcName string) {
+func decommissionLegacyRFSourceDatacenter(t *testing.T, ctx context.Context, f *framework.E2eFramework, namespace, dcName, observerPod string) {
 	pod := firstLegacyRFSourcePod(t, ctx, namespace, f, dcName)
 	options := kubectl.Options{Context: f.DataPlaneContexts[0], Namespace: namespace}
-	// A small nodetool heap keeps nodetool and Cassandra within the 1Gi pod limit; if the exec is
-	// still killed, the node may have finished leaving: accept a DECOMMISSIONED mode.
-	output, err := kubectl.Exec(options, pod.Name, "sh", "-c",
-		"MAX_HEAP_SIZE=128M HEAP_NEWSIZE=32M nodetool decommission --force")
-	if err != nil {
-		require.NoError(t, wait.PollUntilContextTimeout(ctx, 10*time.Second, 5*time.Minute, true, func(context.Context) (bool, error) {
-			netstats, statsErr := kubectl.Exec(options, pod.Name, "sh", "-c", "MAX_HEAP_SIZE=128M HEAP_NEWSIZE=32M nodetool netstats")
-			return statsErr == nil && strings.Contains(netstats, "Mode: DECOMMISSIONED"), nil
-		}), "decommission %s: %s", dcName, output)
-	}
+	// Judge the decommission by the ring as another node sees it: the exec on the leaving pod dies
+	// with it if its container is killed. A decommission that did not complete fails this wait.
+	output, err := kubectl.Exec(options, pod.Name, "sh", "-c", "MAX_HEAP_SIZE=128M HEAP_NEWSIZE=32M nodetool decommission --force")
+	var status string
+	require.NoError(t, wait.PollUntilContextTimeout(ctx, 10*time.Second, 10*time.Minute, true, func(context.Context) (bool, error) {
+		var statusErr error
+		status, statusErr = kubectl.Exec(options, observerPod, "sh", "-c", "MAX_HEAP_SIZE=128M HEAP_NEWSIZE=32M nodetool status")
+		return statusErr == nil && strings.Contains(status, "Datacenter: ") &&
+			!strings.Contains(status, "Datacenter: "+dcName+"\n"), nil
+	}), "decommission %s (exec error %v): %s; last ring view: %s", dcName, err, output, status)
 	dc := &cassdcapi.CassandraDatacenter{}
 	dcKey := framework.NewClusterKey(f.DataPlaneContexts[0], namespace, dcName)
 	require.NoError(t, f.Get(ctx, dcKey, dc))
