@@ -89,7 +89,49 @@ func normalizeManagerImageID(imageID, configuredImage string) (string, error) {
 	if repository == "" || !validSHA256Digest(digest) || strings.ContainsAny(identity, " \t\r\n") {
 		return "", errors.New("resolve running manager image: image identity is not an immutable SHA-256 reference")
 	}
+	// When the running image is recorded under another repository than the configured one, for
+	// example the generated docker.io/library/import-2026-12-16 of an image imported with
+	// `ctr import --digests` (kind load), that repository may serve nothing: run the configured
+	// reference instead. It is immutable only if the configured image is pinned by digest.
+	if normalizedRepository(repository) != normalizedRepository(imageRepository(configuredImage)) {
+		return managerImageFromDigestOnlyIdentity(digest, configuredImage)
+	}
 	return repository + "@" + digest, nil
+}
+
+// imageRepository returns the repository of an image reference, without tag or digest.
+func imageRepository(reference string) string {
+	if repository, _, found := strings.Cut(reference, "@"); found {
+		reference = repository
+	}
+	if slash, colon := strings.LastIndex(reference, "/"), strings.LastIndex(reference, ":"); colon > slash {
+		reference = reference[:colon]
+	}
+	return reference
+}
+
+// normalizedRepository expands Docker Hub short names, so that k8ssandra/k8ssandra-operator and
+// docker.io/k8ssandra/k8ssandra-operator compare equal.
+func normalizedRepository(repository string) string {
+	first, rest, found := strings.Cut(repository, "/")
+	if found {
+		// Registry host names are case-insensitive, and Docker Hub has several spellings.
+		first = strings.ToLower(first)
+		if first == "index.docker.io" || first == "registry-1.docker.io" {
+			first = "docker.io"
+		}
+		repository = first + "/" + rest
+	}
+	if !found {
+		return "docker.io/library/" + repository
+	}
+	if !strings.ContainsAny(first, ".:") && first != "localhost" {
+		return "docker.io/" + repository
+	}
+	if first == "docker.io" && !strings.Contains(rest, "/") {
+		return "docker.io/library/" + rest
+	}
+	return repository
 }
 
 // managerImageFromDigestOnlyIdentity handles runtimes that report the running image as a bare

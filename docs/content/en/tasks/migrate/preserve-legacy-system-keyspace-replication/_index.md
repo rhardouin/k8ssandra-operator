@@ -71,6 +71,8 @@ kubectl get k8c <cluster-name> -n <namespace> \
 
 Do not proceed until the phase is `Accepted`. After the managed Cassandra nodes are healthy, verify the three live replication maps, complete the required rebuild or repair work, and check ring and authentication health before moving client traffic. Discovery preserves replication configuration; it does not prove that replicas have streamed successfully.
 
+Discovery runs in a worker Job that uses the operator's own image: the digest the operator runs, or its configured image reference when the runtime records the image under another repository (for example an image loaded into kind). Pin the operator image by digest in production so that the worker always runs the same binary as the operator.
+
 When the discovery data plane is not the operator's own cluster, list its ClientConfig context in the operator's `LEGACY_RF_DISCOVERY_CONTEXTS` environment variable (comma-separated, or `*` for all) so that discovery Jobs are watched there. Unset, the operator watches only its own cluster and discovery elsewhere progresses by periodic requeue.
 
 ## Accept an intended replication change
