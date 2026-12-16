@@ -1,6 +1,6 @@
 module github.com/k8ssandra/k8ssandra-operator
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/Jeffail/gabs v1.4.0
