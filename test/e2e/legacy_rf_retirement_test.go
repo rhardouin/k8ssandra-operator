@@ -358,8 +358,16 @@ func legacyRFExecCql(ctx context.Context, f *framework.E2eFramework, namespace s
 func decommissionLegacyRFSourceDatacenter(t *testing.T, ctx context.Context, f *framework.E2eFramework, namespace, dcName string) {
 	pod := firstLegacyRFSourcePod(t, ctx, namespace, f, dcName)
 	options := kubectl.Options{Context: f.DataPlaneContexts[0], Namespace: namespace}
-	output, err := kubectl.Exec(options, pod.Name, "nodetool", "decommission", "--force")
-	require.NoError(t, err, "decommission %s: %s", dcName, output)
+	// A small nodetool heap keeps nodetool and Cassandra within the 1Gi pod limit; if the exec is
+	// still killed, the node may have finished leaving: accept a DECOMMISSIONED mode.
+	output, err := kubectl.Exec(options, pod.Name, "sh", "-c",
+		"MAX_HEAP_SIZE=128M HEAP_NEWSIZE=32M nodetool decommission --force")
+	if err != nil {
+		require.NoError(t, wait.PollUntilContextTimeout(ctx, 10*time.Second, 5*time.Minute, true, func(context.Context) (bool, error) {
+			netstats, statsErr := kubectl.Exec(options, pod.Name, "sh", "-c", "MAX_HEAP_SIZE=128M HEAP_NEWSIZE=32M nodetool netstats")
+			return statsErr == nil && strings.Contains(netstats, "Mode: DECOMMISSIONED"), nil
+		}), "decommission %s: %s", dcName, output)
+	}
 	dc := &cassdcapi.CassandraDatacenter{}
 	dcKey := framework.NewClusterKey(f.DataPlaneContexts[0], namespace, dcName)
 	require.NoError(t, f.Get(ctx, dcKey, dc))
