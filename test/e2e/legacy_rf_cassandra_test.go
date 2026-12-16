@@ -453,7 +453,8 @@ func loadLegacyRFTarget(
 	cluster.Spec.Cassandra.SoftPodAntiAffinity = ptr.To(true)
 	cluster.Spec.Cassandra.Resources = &corev1.ResourceRequirements{
 		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("1Gi")},
-		Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("1Gi")},
+		// Same headroom as the legacy sources: nodetool runs in this pod during the retirements.
+		Limits: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("2Gi")},
 	}
 	cluster.Spec.Auth = ptr.To(source.Auth)
 	if source.Auth {

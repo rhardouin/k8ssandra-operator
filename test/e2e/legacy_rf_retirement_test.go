@@ -22,8 +22,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// stockOperatorImage is the upstream release the released cluster is swapped to.
-const stockOperatorImage = "docker.io/k8ssandra/k8ssandra-operator:v1.35.0"
+// stockOperatorImage is the upstream release the released cluster is swapped to, pinned by its
+// index digest: CI loads the image under test with the same v1.35.0 tag.
+const stockOperatorImage = "docker.io/k8ssandra/k8ssandra-operator:v1.35.0@sha256:a3c706e9ca13376f6c3ab80af39d89713cfd2b2f6d9274e5ede72b0facf64f2f"
 
 // legacyRFAppKeyspace is an application keyspace that replicates to legacy-b, so that the
 // first retirement request is refused.
@@ -384,6 +385,21 @@ func decommissionLegacyRFSourceDatacenter(t *testing.T, ctx context.Context, f *
 
 // swapToStockOperator replaces the fork by the stock release: stock CRD, stock image, and no
 // enrolment policy, as a Helm or Flux swap to the upstream chart would leave them.
+// readStockCRDs reads the v1.35.0 CRDs from the local tag, or fetches the tag from upstream when
+// the checkout has no tags (CI checks out a shallow merge commit).
+func readStockCRDs(t *testing.T, ctx context.Context) []byte {
+	const path = "charts/k8ssandra-operator/crds/k8ssandra-operator-crds.yaml"
+	if crds, err := exec.CommandContext(ctx, "git", "show", "v1.35.0:"+path).Output(); err == nil {
+		return crds
+	}
+	output, err := exec.CommandContext(ctx, "git", "fetch", "--no-tags", "--depth=1",
+		"https://github.com/k8ssandra/k8ssandra-operator.git", "refs/tags/v1.35.0").CombinedOutput()
+	require.NoError(t, err, "fetch the stock v1.35.0 tag: %s", output)
+	crds, err := exec.CommandContext(ctx, "git", "show", "FETCH_HEAD:"+path).Output()
+	require.NoError(t, err, "read the stock v1.35.0 CRDs")
+	return crds
+}
+
 func swapToStockOperator(t *testing.T, ctx context.Context, f *framework.E2eFramework, namespace string) {
 	kubeContext := f.ControlPlaneContext
 	run := func(args ...string) {
@@ -391,8 +407,7 @@ func swapToStockOperator(t *testing.T, ctx context.Context, f *framework.E2eFram
 		output, err := command.CombinedOutput()
 		require.NoError(t, err, "kubectl %v: %s", args, output)
 	}
-	stockCRDs, err := exec.CommandContext(ctx, "git", "show", "v1.35.0:charts/k8ssandra-operator/crds/k8ssandra-operator-crds.yaml").Output()
-	require.NoError(t, err, "read the stock v1.35.0 CRDs from git")
+	stockCRDs := readStockCRDs(t, ctx)
 	crdFile := filepath.Join(t.TempDir(), "stock-crds.yaml")
 	require.NoError(t, os.WriteFile(crdFile, stockCRDs, 0o600))
 	run("apply", "--server-side", "--force-conflicts", "-f", crdFile)
