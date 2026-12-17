@@ -114,6 +114,21 @@ func (_m *ManagementApiFacade) GetKeyspaceReplication(keyspaceName string) (map[
 	return r0, r1
 }
 
+// GetEndpointStates provides a mock function with given fields:
+func (_m *ManagementApiFacade) GetEndpointStates() ([]httphelper.EndpointState, error) {
+	ret := _m.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetEndpointStates")
+	}
+
+	var r0 []httphelper.EndpointState
+	if ret.Get(0) != nil {
+		r0 = ret.Get(0).([]httphelper.EndpointState)
+	}
+	return r0, ret.Error(1)
+}
+
 // GetSchemaVersions provides a mock function with given fields:
 func (_m *ManagementApiFacade) GetSchemaVersions() (map[string][]string, error) {
 	ret := _m.Called()

@@ -75,6 +75,8 @@ Alter the following keyspaces in the same way:
 - `system_traces`
 - `reaper_db` (Reaper)
 
+Before altering `system_auth`, `system_distributed`, or `system_traces`, follow [Preserve legacy system-keyspace replication]({{< relref "/tasks/migrate/preserve-legacy-system-keyspace-replication" >}}). A discovery-aware migration keeps their current replication maps until the new datacenter can safely receive replicas.
+
 
 ## Restrict traffic to dc1
 
@@ -142,7 +144,7 @@ spec:
 
 `metadata.name` needs to match the existing Cassandra cluster name so that the datacenters can connect together.
 
-The `additionalSeeds` section requires the IPs of a couple Cassandra nodes (or pods) from the existing datacenter. Those IPs must be reachable on port 7001, which is Cassandra’s storage port used by nodes to communicate with each other.
+The `additionalSeeds` section requires the IPs of a couple Cassandra nodes (or pods) from the existing datacenter. Those IPs must be reachable on port 7001, which is Cassandra’s storage port used by nodes to communicate with each other. A discovery-aware migration additionally reads the source over CQL, so the same IPs must be reachable on port 9042 from the operator namespace.
 
 K8ssandra-operator automatically manages the replication strategy for several keyspaces, such as `system_auth` or `reaper_db`, based on the list of datacenters in a k8c object. It allows safe automation for operations such as expansions to new datacenters. A migration involves one or more datacenters which are not referenced in the k8c object, requiring the addition of extra datacenters in the replication settings. This is what the `externalDatacenters` entry stands for, allowing us to keep replicas on the datacenters we are migrating from.
 

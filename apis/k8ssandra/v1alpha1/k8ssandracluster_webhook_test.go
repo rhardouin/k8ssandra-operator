@@ -21,7 +21,9 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,8 +36,13 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 	admissionv1 "k8s.io/api/admission/v1"
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	k8sunstructured "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
+	"sigs.k8s.io/yaml"
 
 	//+kubebuilder:scaffold:imports
 	corev1 "k8s.io/api/core/v1"
@@ -72,7 +79,7 @@ var minimalInMemoryReaperConfig = &reaperapi.ReaperClusterTemplate{
 	},
 }
 
-func TestWebhook(t *testing.T) {
+func TestK8ssandraClusterWebhook(t *testing.T) {
 	required := require.New(t)
 	ctx, cancel = context.WithCancel(context.TODO())
 
@@ -109,6 +116,10 @@ func TestWebhook(t *testing.T) {
 
 	err = admissionv1.AddToScheme(scheme)
 	required.NoError(err)
+	err = admissionregistrationv1.AddToScheme(scheme)
+	required.NoError(err)
+	err = apiextensionsv1.AddToScheme(scheme)
+	required.NoError(err)
 
 	err = AddToScheme(scheme)
 	required.NoError(err)
@@ -121,6 +132,8 @@ func TestWebhook(t *testing.T) {
 	k8sClient, err = client.New(cfg, client.Options{Scheme: scheme})
 	required.NoError(err)
 	required.NotNil(k8sClient)
+	required.NoError(enableLegacyRFSecretReferenceFields(k8sClient))
+	required.NoError(removeGeneratedMutatingWebhook(k8sClient))
 
 	// start webhook server using Manager
 	webhookInstallOptions := &testEnv.WebhookInstallOptions
@@ -168,6 +181,19 @@ func TestWebhook(t *testing.T) {
 		return true
 	}, 2*time.Second, 300*time.Millisecond)
 
+	legacyCluster := createLegacyUnmarkedCluster(required)
+	required.NoError(installLegacyRFEnrolmentPolicy(k8sClient))
+	waitForLegacyRFEnrolmentPolicy(required, legacyCluster)
+
+	t.Run("LegacyRFOptInCreate", testLegacyRFOptInCreate)
+	t.Run("LegacyRFInvalidMarker", testLegacyRFInvalidMarker)
+	t.Run("LegacyRFMarkerImmutability", testLegacyRFMarkerImmutability)
+	t.Run("LegacyRFNoLateEnrolment", func(t *testing.T) {
+		testLegacyRFNoLateEnrolment(t, legacyCluster)
+	})
+	t.Run("LegacyRFLocalValidation", testLegacyRFLocalValidation)
+	t.Run("LegacyRFNoSeedCompatibility", testLegacyRFNoSeedCompatibility)
+
 	t.Run("ContextValidation", testContextValidation)
 	t.Run("ReaperKeyspaceValidation", testReaperKeyspaceValidation)
 	t.Run("StorageConfigValidation", testStorageConfigValidation)
@@ -183,6 +209,363 @@ func TestWebhook(t *testing.T) {
 	t.Run("ReaperStorage", testReaperStorage)
 	t.Run("NoDCRename", testNoDCRename)
 	t.Run("MedusaMandatoryFieldsMissing", testMedusaMandatoryFieldsMissing)
+}
+
+func TestValidateLegacyRFDiscoveryEnforcesSeedLimit(t *testing.T) {
+	cluster := &K8ssandraCluster{
+		ObjectMeta: metav1.ObjectMeta{
+			Annotations: map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryMarkerVersion},
+		},
+		Spec: K8ssandraClusterSpec{Cassandra: &CassandraClusterTemplate{}},
+	}
+	seeds := make([]string, 33)
+	for index := range seeds {
+		seeds[index] = fmt.Sprintf("192.0.2.%d", index+1)
+	}
+
+	cluster.Spec.Cassandra.AdditionalSeeds = seeds[:32]
+	require.NoError(t, validateLegacyRFDiscovery(cluster))
+
+	cluster.Spec.Cassandra.AdditionalSeeds = seeds
+	require.ErrorContains(t, validateLegacyRFDiscovery(cluster), "at most 32")
+}
+
+func TestValidateLegacyReplicationRequests(t *testing.T) {
+	newCluster := func(retire ...string) *K8ssandraCluster {
+		return &K8ssandraCluster{
+			ObjectMeta: metav1.ObjectMeta{
+				Annotations: map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryMarkerVersion},
+			},
+			Spec: K8ssandraClusterSpec{Cassandra: &CassandraClusterTemplate{
+				Datacenters: []CassandraDatacenterTemplate{
+					{Meta: EmbeddedObjectMeta{Name: "dc1"}},
+					{Meta: EmbeddedObjectMeta{Name: "dc2-resource"}, DatacenterOptions: DatacenterOptions{DatacenterName: "dc2"}},
+				},
+				LegacyReplication: &LegacyReplicationRequests{RetireDatacenters: retire},
+			}},
+		}
+	}
+
+	require.NoError(t, validateLegacyReplicationRequests(&K8ssandraCluster{}))
+	require.NoError(t, validateLegacyReplicationRequests(&K8ssandraCluster{
+		Spec: K8ssandraClusterSpec{Cassandra: &CassandraClusterTemplate{}},
+	}), "no request needs no enrolment")
+	require.NoError(t, validateLegacyReplicationRequests(newCluster("legacy-a", "legacy-b", "dc2-resource")))
+	require.NoError(t, validateLegacyReplicationRequests(newCluster()))
+
+	unmarked := newCluster("legacy-a")
+	unmarked.Annotations = nil
+	require.ErrorContains(t, validateLegacyReplicationRequests(unmarked), "requires a cluster enrolled")
+	acceptOnly := newCluster()
+	acceptOnly.Annotations = nil
+	acceptOnly.Spec.Cassandra.LegacyReplication = &LegacyReplicationRequests{AcceptLiveReplication: "CHG-1"}
+	require.ErrorContains(t, validateLegacyReplicationRequests(acceptOnly), "requires a cluster enrolled")
+
+	for name, test := range map[string]struct {
+		retire   []string
+		contains string
+	}{
+		"empty name":               {[]string{"legacy-a", ""}, "retireDatacenters[1] must be a datacenter name"},
+		"padded name":              {[]string{" legacy-a"}, "retireDatacenters[0] must be a datacenter name"},
+		"duplicate name":           {[]string{"legacy-a", "legacy-a"}, `lists "legacy-a" twice`},
+		"managed name":             {[]string{"dc1"}, `managed datacenter "dc1"`},
+		"managed name by override": {[]string{"dc2"}, `managed datacenter "dc2"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorContains(t, validateLegacyReplicationRequests(newCluster(test.retire...)), test.contains)
+		})
+	}
+}
+
+// Clusters created before this feature carry no discovery marker. additionalSeeds has always
+// documented hostnames as supported, so the discovery seed contract must not retroactively make
+// those objects unpatchable.
+func TestValidateLegacyRFDiscoverySparesUnmarkedClusters(t *testing.T) {
+	cluster := &K8ssandraCluster{Spec: K8ssandraClusterSpec{Cassandra: &CassandraClusterTemplate{
+		AdditionalSeeds: []string{"seed-1.legacy.example.test", "seed-2.legacy.example.test"},
+	}}}
+	cluster.Spec.SecretsProvider = "external"
+
+	require.NoError(t, validateLegacyRFDiscovery(cluster))
+
+	metav1.SetMetaDataAnnotation(&cluster.ObjectMeta, LegacyRFDiscoveryMarkerAnnotation, LegacyRFDiscoveryMarkerVersion)
+	require.Error(t, validateLegacyRFDiscovery(cluster))
+}
+
+func removeGeneratedMutatingWebhook(kubeClient client.Client) error {
+	configuration := &admissionregistrationv1.MutatingWebhookConfiguration{}
+	key := client.ObjectKey{Name: "mutating-webhook-configuration"}
+	if err := kubeClient.Get(ctx, key, configuration); err != nil {
+		return fmt.Errorf("get generated mutating webhook: %w", err)
+	}
+	if err := kubeClient.Delete(ctx, configuration); err != nil {
+		return fmt.Errorf("delete generated mutating webhook: %w", err)
+	}
+	return nil
+}
+
+func enableLegacyRFSecretReferenceFields(kubeClient client.Client) error {
+	crd := &apiextensionsv1.CustomResourceDefinition{}
+	if err := kubeClient.Get(ctx, client.ObjectKey{Name: "k8ssandraclusters.k8ssandra.io"}, crd); err != nil {
+		return fmt.Errorf("get K8ssandraCluster CRD: %w", err)
+	}
+	for index := range crd.Spec.Versions {
+		if crd.Spec.Versions[index].Name != GroupVersion.Version {
+			continue
+		}
+		schema := crd.Spec.Versions[index].Schema.OpenAPIV3Schema
+		specSchema := schema.Properties["spec"]
+		cassandraSchema := specSchema.Properties["cassandra"]
+		cassandraSchema.Properties["legacyCqlCredentialsSecretRef"] = apiextensionsv1.JSONSchemaProps{
+			Type: "object",
+			Properties: map[string]apiextensionsv1.JSONSchemaProps{
+				"name": {Type: "string"},
+			},
+		}
+		cassandraSchema.Properties["legacyCqlTLSSecretRef"] = apiextensionsv1.JSONSchemaProps{
+			Type: "object",
+			Properties: map[string]apiextensionsv1.JSONSchemaProps{
+				"name": {Type: "string"},
+			},
+		}
+		specSchema.Properties["cassandra"] = cassandraSchema
+		schema.Properties["spec"] = specSchema
+		break
+	}
+	if err := kubeClient.Update(ctx, crd); err != nil {
+		return fmt.Errorf("update K8ssandraCluster CRD test schema: %w", err)
+	}
+	return nil
+}
+
+func createLegacyUnmarkedCluster(required *require.Assertions) *K8ssandraCluster {
+	createNamespace(required, "legacy-unmarked")
+	cluster := createMinimalClusterObj("legacy-unmarked", "legacy-unmarked")
+	cluster.Spec.Cassandra.ServerVersion = "4.1.8"
+	required.NoError(k8sClient.Create(ctx, cluster))
+	required.NotContains(cluster.Annotations, LegacyRFDiscoveryMarkerAnnotation)
+	return cluster
+}
+
+// installLegacyRFEnrolmentPolicy installs the shipped ValidatingAdmissionPolicy and binding.
+func installLegacyRFEnrolmentPolicy(kubeClient client.Client) error {
+	content, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "legacy-rf", "enrolment-policy.yaml"))
+	if err != nil {
+		return err
+	}
+	for _, document := range strings.Split(string(content), "\n---\n") {
+		object := &k8sunstructured.Unstructured{}
+		if err := yaml.Unmarshal([]byte(document), &object.Object); err != nil {
+			return err
+		}
+		if err := kubeClient.Create(ctx, object); err != nil {
+			return fmt.Errorf("install %s: %w", object.GetKind(), err)
+		}
+	}
+	return nil
+}
+
+const legacyRFLateEnrolmentMessage = "can be set only when the K8ssandraCluster is created"
+
+// waitForLegacyRFEnrolmentPolicy waits until the API server enforces the policy.
+func waitForLegacyRFEnrolmentPolicy(required *require.Assertions, cluster *K8ssandraCluster) {
+	required.Eventually(func() bool {
+		probe := &K8ssandraCluster{}
+		if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), probe); err != nil {
+			return false
+		}
+		metav1.SetMetaDataAnnotation(&probe.ObjectMeta, LegacyRFDiscoveryMarkerAnnotation, LegacyRFDiscoveryMarkerVersion)
+		err := k8sClient.Update(ctx, probe, client.DryRunAll)
+		return err != nil && strings.Contains(err.Error(), legacyRFLateEnrolmentMessage)
+	}, 30*time.Second, 500*time.Millisecond)
+}
+
+// Enrolment is opt-in but explicit: a cluster created with additionalSeeds must say "v1"
+// (enrolled) or "none" (stock behaviour); a forgotten annotation is refused.
+func testLegacyRFOptInCreate(t *testing.T) {
+	required := require.New(t)
+	createNamespace(required, "legacy-rf-create")
+	forgotten := createMinimalClusterObj("legacy-rf-forgotten", "legacy-rf-create")
+	forgotten.Spec.Cassandra.AdditionalSeeds = []string{"192.0.2.10"}
+	err := k8sClient.Create(ctx, forgotten)
+	required.Error(err)
+	required.Contains(err.Error(), "must state whether it joins a legacy cluster")
+
+	stock := createMinimalClusterObj("legacy-rf-stock", "legacy-rf-create")
+	stock.Annotations = map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryOptOut}
+	stock.Spec.Cassandra.AdditionalSeeds = []string{"seed-1.legacy.example.test"}
+	required.NoError(k8sClient.Create(ctx, stock))
+
+	noSeeds := createMinimalClusterObj("legacy-rf-no-seeds", "legacy-rf-create")
+	required.NoError(k8sClient.Create(ctx, noSeeds))
+	required.NotContains(noSeeds.Annotations, LegacyRFDiscoveryMarkerAnnotation)
+
+	enrolled := createMinimalClusterObj("legacy-rf-enrolled", "legacy-rf-create")
+	enrolled.Annotations = map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryMarkerVersion}
+	enrolled.Spec.Cassandra.AdditionalSeeds = []string{"192.0.2.10"}
+	required.NoError(k8sClient.Create(ctx, enrolled))
+	required.Equal(LegacyRFDiscoveryMarkerVersion, enrolled.Annotations[LegacyRFDiscoveryMarkerAnnotation])
+}
+
+func testLegacyRFInvalidMarker(t *testing.T) {
+	required := require.New(t)
+	createNamespace(required, "legacy-rf-invalid")
+	cluster := createMinimalClusterObj("legacy-rf-invalid", "legacy-rf-invalid")
+	cluster.Annotations = map[string]string{LegacyRFDiscoveryMarkerAnnotation: "v2"}
+	required.Error(k8sClient.Create(ctx, cluster))
+}
+
+// The policy, not the webhook, keeps the marker immutable: removing or changing it is refused.
+func testLegacyRFMarkerImmutability(t *testing.T) {
+	required := require.New(t)
+	createNamespace(required, "legacy-rf-immutable")
+	cluster := createMinimalClusterObj("legacy-rf-immutable", "legacy-rf-immutable")
+	cluster.Annotations = map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryMarkerVersion}
+	required.NoError(k8sClient.Create(ctx, cluster))
+
+	delete(cluster.Annotations, LegacyRFDiscoveryMarkerAnnotation)
+	err := k8sClient.Update(ctx, cluster)
+	required.Error(err)
+	required.Contains(err.Error(), legacyRFLateEnrolmentMessage)
+
+	required.NoError(k8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	cluster.Annotations[LegacyRFDiscoveryMarkerAnnotation] = "v2"
+	err = k8sClient.Update(ctx, cluster)
+	required.Error(err)
+
+	required.NoError(k8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	cluster.Labels = labels.Merge(cluster.Labels, map[string]string{"updated": "true"})
+	required.NoError(k8sClient.Update(ctx, cluster), "other updates of an enrolled cluster are allowed")
+
+	// "none" and no annotation both mean stock behaviour: switching between them is allowed.
+	stock := createMinimalClusterObj("legacy-rf-stock-switch", "legacy-rf-immutable")
+	required.NoError(k8sClient.Create(ctx, stock))
+	metav1.SetMetaDataAnnotation(&stock.ObjectMeta, LegacyRFDiscoveryMarkerAnnotation, LegacyRFDiscoveryOptOut)
+	required.NoError(k8sClient.Update(ctx, stock), "adding none to a stock cluster is allowed")
+	delete(stock.Annotations, LegacyRFDiscoveryMarkerAnnotation)
+	required.NoError(k8sClient.Update(ctx, stock), "removing none is allowed")
+}
+
+func testLegacyRFNoLateEnrolment(t *testing.T, cluster *K8ssandraCluster) {
+	required := require.New(t)
+	required.NoError(k8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	cluster.Labels = labels.Merge(cluster.Labels, map[string]string{"updated": "true"})
+	required.NoError(k8sClient.Update(ctx, cluster))
+	required.NoError(k8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	required.NotContains(cluster.Annotations, LegacyRFDiscoveryMarkerAnnotation)
+
+	metav1.SetMetaDataAnnotation(&cluster.ObjectMeta, LegacyRFDiscoveryMarkerAnnotation, LegacyRFDiscoveryMarkerVersion)
+	err := k8sClient.Update(ctx, cluster)
+	required.Error(err)
+	required.Contains(err.Error(), legacyRFLateEnrolmentMessage)
+}
+
+func testLegacyRFLocalValidation(t *testing.T) {
+	tests := []struct {
+		name      string
+		configure func(*K8ssandraCluster)
+		wantError string
+	}{
+		{name: "valid Cassandra IPv4", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"192.0.2.11"}
+		}},
+		{name: "valid Cassandra IPv6", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"2001:db8::11"}
+		}},
+		{name: "valid DNS hostname seeds", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"seed.example.test", "Seed-2.Example.Test", "seed3"}
+		}},
+		{name: "hostname with a trailing dot", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"seed.example.test."}
+		}, wantError: "IP literal or a DNS hostname"},
+		{name: "hostname with an underscore", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"seed_1.example.test"}
+		}, wantError: "IP literal or a DNS hostname"},
+		{name: "hostname with a port", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"seed.example.test:9042"}
+		}, wantError: "IP literal or a DNS hostname"},
+		{name: "numeric name that is not an IP literal", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"192.0.2.011"}
+		}, wantError: "IP literal or a DNS hostname"},
+		{name: "IPv6 seed with zone", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"fe80::1%eth0"}
+		}, wantError: "IP literal or a DNS hostname"},
+		{name: "seed with port", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"192.0.2.11:9042"}
+		}, wantError: "IP literal"},
+		{name: "empty credential reference", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"192.0.2.11"}
+			cluster.Spec.Cassandra.LegacyCqlCredentialsSecretRef = &corev1.LocalObjectReference{}
+		}, wantError: "legacy CQL credential Secret name"},
+		{name: "invalid credential reference", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"192.0.2.11"}
+			cluster.Spec.Cassandra.LegacyCqlCredentialsSecretRef = &corev1.LocalObjectReference{Name: "Bad_Name"}
+		}, wantError: "legacy CQL credential Secret name"},
+		{name: "valid TLS reference without Secret lookup", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"192.0.2.11"}
+			cluster.Spec.Cassandra.LegacyCqlTLSSecretRef = &corev1.LocalObjectReference{Name: "legacy-cql-tls"}
+		}},
+		{name: "empty TLS reference", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"192.0.2.11"}
+			cluster.Spec.Cassandra.LegacyCqlTLSSecretRef = &corev1.LocalObjectReference{}
+		}, wantError: "legacy CQL TLS Secret name"},
+		{name: "invalid TLS reference", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"192.0.2.11"}
+			cluster.Spec.Cassandra.LegacyCqlTLSSecretRef = &corev1.LocalObjectReference{Name: "Bad_Name"}
+		}, wantError: "legacy CQL TLS Secret name"},
+		{name: "external secrets provider", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"192.0.2.11"}
+			cluster.Spec.SecretsProvider = "external"
+		}, wantError: "internal Secrets provider"},
+		{name: "DSE server retains existing seed behavior", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"seed.example.test"}
+			cluster.Spec.Cassandra.ServerType = ServerDistributionDse
+		}},
+		{name: "HCD server retains existing seed behavior", configure: func(cluster *K8ssandraCluster) {
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"seed.example.test"}
+			cluster.Spec.Cassandra.ServerType = ServerDistributionHcd
+		}},
+	}
+	for index, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			required := require.New(t)
+			namespace := fmt.Sprintf("legacy-rf-local-%d", index)
+			createNamespace(required, namespace)
+			cluster := createMinimalClusterObj(namespace, namespace)
+			cluster.Annotations = map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryMarkerVersion}
+			test.configure(cluster)
+			err := k8sClient.Create(ctx, cluster)
+			if test.wantError == "" {
+				required.NoError(err)
+				return
+			}
+			required.Error(err)
+			required.Contains(err.Error(), test.wantError)
+		})
+	}
+}
+
+func TestValidateLegacyRFDiscoveryNonCassandraIsNotRejected(t *testing.T) {
+	for _, serverType := range []ServerDistribution{ServerDistributionDse, ServerDistributionHcd} {
+		t.Run(string(serverType), func(t *testing.T) {
+			cluster := createMinimalClusterObj("unsupported", "unsupported")
+			cluster.Spec.Cassandra.ServerType = serverType
+			cluster.Spec.Cassandra.AdditionalSeeds = []string{"seed.example.test"}
+			cluster.Spec.SecretsProvider = "external"
+
+			require.NoError(t, validateLegacyRFDiscovery(cluster))
+		})
+	}
+}
+
+func testLegacyRFNoSeedCompatibility(t *testing.T) {
+	required := require.New(t)
+	createNamespace(required, "legacy-rf-no-seed")
+	cluster := createMinimalClusterObj("legacy-rf-no-seed", "legacy-rf-no-seed")
+	cluster.Annotations = map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryMarkerVersion}
+	cluster.Spec.SecretsProvider = "external"
+	required.NoError(k8sClient.Create(ctx, cluster))
+	required.Equal(LegacyRFDiscoveryMarkerVersion, cluster.Annotations[LegacyRFDiscoveryMarkerAnnotation])
 }
 
 func testContextValidation(t *testing.T) {
@@ -310,6 +693,7 @@ func testNumTokens(t *testing.T) {
 
 	// Recreate with tokens
 	cluster.ResourceVersion = ""
+	delete(cluster.Annotations, LegacyRFDiscoveryMarkerAnnotation)
 	err = k8sClient.Create(ctx, cluster)
 	required.NoError(err)
 
@@ -804,4 +1188,38 @@ func TestValidateMedusaMetricsPort(t *testing.T) {
 	require.ErrorContains(t, validate(medusaapi.Service{MetricsPort: 50051}), "gRPC port")
 	require.ErrorContains(t, validate(medusaapi.Service{MetricsPort: 55055, GrpcPort: 55055}), "gRPC port")
 	require.ErrorContains(t, validate(medusaapi.Service{GrpcPort: 9500}), "gRPC port")
+}
+
+func TestValidateUpdateKeepsLegacyRFMarkerImmutable(t *testing.T) {
+	validator := &K8ssandraClusterCustomValidator{}
+	oldCluster := createMinimalClusterObj("immutable", "immutable")
+	newCluster := oldCluster.DeepCopy()
+	newCluster.Annotations = map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryMarkerVersion}
+	_, err := validator.ValidateUpdate(context.Background(), oldCluster, newCluster)
+	require.ErrorContains(t, err, "is immutable")
+	newCluster.Annotations[LegacyRFDiscoveryMarkerAnnotation] = LegacyRFDiscoveryOptOut
+	_, err = validator.ValidateUpdate(context.Background(), oldCluster, newCluster)
+	require.NoError(t, err, "none and no annotation are both stock behaviour")
+}
+
+func TestLegacyRFOptOutIsNotEnrolled(t *testing.T) {
+	cluster := createMinimalClusterObj("stock", "stock")
+	cluster.Annotations = map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryOptOut}
+	cluster.Spec.Cassandra.AdditionalSeeds = []string{"seed.example.test"}
+	cluster.Spec.SecretsProvider = "external"
+	require.NoError(t, validateLegacyRFDiscovery(cluster))
+	cluster.Spec.Cassandra.LegacyReplication = &LegacyReplicationRequests{RetireDatacenters: []string{"dc0"}}
+	require.Error(t, validateLegacyReplicationRequests(cluster))
+}
+
+func TestValidateCreateRequiresLegacyRFChoiceWithSeeds(t *testing.T) {
+	validator := &K8ssandraClusterCustomValidator{}
+	cluster := createMinimalClusterObj("seeds", "seeds")
+	cluster.Spec.Cassandra.ServerVersion = "4.1.8"
+	cluster.Spec.Cassandra.AdditionalSeeds = []string{"192.0.2.10"}
+	_, err := validator.ValidateCreate(context.Background(), cluster)
+	require.ErrorContains(t, err, "must set annotation")
+	cluster.Annotations = map[string]string{LegacyRFDiscoveryMarkerAnnotation: LegacyRFDiscoveryOptOut}
+	_, err = validator.ValidateCreate(context.Background(), cluster)
+	require.NoError(t, err)
 }

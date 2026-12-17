@@ -1,0 +1,61 @@
+{{- /* Opt-in enrolment in legacy RF discovery: generated from config/legacy-rf/enrolment-policy.yaml
+(TestLegacyRFEnrolmentPolicyCopiesMatch keeps them identical). Requires Kubernetes 1.30 or later. */}}
+{{- if and .Values.controlPlane .Values.global.clusterScopedResources }}
+{{- if not (semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version) }}
+{{- fail "legacy RF enrolment requires Kubernetes 1.30 or later (admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy)" }}
+{{- end }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "k8ssandra-common.fullname" . }}-legacy-rf-enrolment
+  labels: {{ include "k8ssandra-common.labels" . | indent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["k8ssandra.io"]
+      apiVersions: ["*"]
+      operations: ["CREATE", "UPDATE"]
+      resources: ["k8ssandraclusters"]
+  variables:
+  - name: marker
+    expression: >-
+      has(object.metadata.annotations) &&
+      'k8ssandra.io/legacy-rf-discovery-version' in object.metadata.annotations
+      ? object.metadata.annotations['k8ssandra.io/legacy-rf-discovery-version'] : ''
+  - name: oldMarker
+    expression: >-
+      request.operation == 'UPDATE' && has(oldObject.metadata.annotations) &&
+      'k8ssandra.io/legacy-rf-discovery-version' in oldObject.metadata.annotations
+      ? oldObject.metadata.annotations['k8ssandra.io/legacy-rf-discovery-version'] : ''
+  validations:
+  - expression: "variables.marker in ['', 'v1', 'none']"
+    message: "Annotation k8ssandra.io/legacy-rf-discovery-version must be \"v1\" or \"none\" when set."
+    reason: Invalid
+  - expression: >-
+      request.operation != 'CREATE' || variables.marker != '' ||
+      !has(object.spec.cassandra) || !has(object.spec.cassandra.additionalSeeds) ||
+      size(object.spec.cassandra.additionalSeeds) == 0
+    message: >-
+      A K8ssandraCluster created with additionalSeeds must state whether it joins a legacy cluster
+      whose system keyspace replication must be preserved: set annotation
+      k8ssandra.io/legacy-rf-discovery-version to "v1" (preserve it) or "none" (stock behaviour).
+    reason: Invalid
+  - expression: >-
+      request.operation != 'UPDATE' || variables.marker == variables.oldMarker ||
+      (variables.marker in ['', 'none'] && variables.oldMarker in ['', 'none'])
+    message: >-
+      Annotation k8ssandra.io/legacy-rf-discovery-version enrols a cluster in legacy RF discovery
+      and can be set only when the K8ssandraCluster is created; it cannot be added, changed or removed afterwards
+      (switching between "none" and no annotation, both stock behaviour, is allowed).
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "k8ssandra-common.fullname" . }}-legacy-rf-enrolment
+  labels: {{ include "k8ssandra-common.labels" . | indent 4 }}
+spec:
+  policyName: {{ include "k8ssandra-common.fullname" . }}-legacy-rf-enrolment
+  validationActions: ["Deny"]
+{{- end }}

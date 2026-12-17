@@ -3,6 +3,7 @@ package k8ssandra
 import (
 	"context"
 	"encoding/json"
+	goerrors "errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -18,7 +19,9 @@ import (
 	"github.com/k8ssandra/k8ssandra-operator/pkg/k8ssandra"
 	"github.com/k8ssandra/k8ssandra-operator/pkg/result"
 	"github.com/k8ssandra/k8ssandra-operator/pkg/utils"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -42,6 +45,14 @@ func (r *K8ssandraClusterReconciler) checkSchemas(
 
 	if recResult := r.updateReplicationOfSystemKeyspaces(ctx, kc, mgmtApi, logger); recResult.Completed() {
 		return recResult
+	}
+
+	// While the legacy system keyspace replication drifted or a request on it was refused, the
+	// system keyspaces are left alone; topology changes that rely on them (managed datacenter
+	// decommission, rebuild) and the Reaper schema wait as well. The rest of the reconcile goes on.
+	if legacyRFDiscoveryGoverns(kc) && kc.Status.GetConditionStatus(api.SystemKeyspaceReplicationReady) == corev1.ConditionFalse {
+		logger.Info("Legacy system keyspace replication is not ready; skipping the remaining schema steps")
+		return result.Continue()
 	}
 
 	// we only want to reconcile the Reaper schema if we're deploying Reaper together with k8ssandra cluster
@@ -111,6 +122,14 @@ func (r *K8ssandraClusterReconciler) checkInitialSystemReplication(
 	ctx context.Context,
 	kc *api.K8ssandraCluster,
 	logger logr.Logger) (cassandra.SystemReplication, error) {
+	// Enrolled clusters take the stock path too, so that the release and the swap to stock bring
+	// no CassandraDatacenter update. The JVM option derived from this annotation replaces the
+	// replication Cassandra uses for the three system keyspaces it creates. For an existing
+	// keyspace, Cassandra 4.0 writes it at timestamp 0, so a replication set by ALTER wins, and
+	// 4.1 keeps the parameters of a keyspace the node already holds. A legacy replication that
+	// was never ALTERed, or a 4.1 seed node setting up these keyspaces before it pulled the
+	// schema, are not covered by these rules; legacy clusters use NetworkTopologyStrategy, set by
+	// ALTER, and managed nodes join through the legacy seeds.
 	replication := make(map[string]int)
 	if val := annotations.GetAnnotation(kc, api.InitialSystemReplicationAnnotation); val != "" {
 		if err := json.Unmarshal([]byte(val), &replication); err == nil {
@@ -168,6 +187,9 @@ func (r *K8ssandraClusterReconciler) updateReplicationOfSystemKeyspaces(
 	if recResult := r.versionCheck(ctx, kc); recResult.Completed() {
 		return recResult
 	}
+	if legacyRFDiscoveryGoverns(kc) {
+		return r.reconcileAcceptedLegacyRFSchema(ctx, kc, mgmtApi, logger)
+	}
 
 	if kc.Spec.Cassandra.ServerType == api.ServerDistributionCassandra {
 		versionString := kc.Spec.Cassandra.ServerVersion
@@ -204,6 +226,122 @@ func (r *K8ssandraClusterReconciler) updateReplicationOfSystemKeyspaces(
 	}
 
 	return result.Continue()
+}
+
+func (r *K8ssandraClusterReconciler) reconcileAcceptedLegacyRFSchema(
+	ctx context.Context,
+	kc *api.K8ssandraCluster,
+	mgmtAPI legacyRFSchemaManagement,
+	logger logr.Logger,
+) result.ReconcileResult {
+	if _, err := validatedLegacyRFSchemaSnapshot(kc); err != nil {
+		return result.Error(err)
+	}
+	managed := legacyRFManagedReplication(kc)
+	transitions, supported := mgmtAPI.(legacyRFTransitionManagement)
+	if supported {
+		if recResult, stop := r.reconcileLegacyRFTransitions(ctx, kc, transitions, managed, logger); stop {
+			return recResult
+		}
+	}
+	recResult := r.reconcileAcceptedLegacyRFSchemaWithManaged(kc, mgmtAPI, managed, logger)
+	if recResult.Completed() || !supported || !legacyRFSchemaConditionReady(kc) {
+		return recResult
+	}
+	return r.releaseLegacyRFIfComplete(ctx, kc, logger)
+}
+
+func (r *K8ssandraClusterReconciler) reconcileAcceptedLegacyRFSchemaWithManaged(
+	kc *api.K8ssandraCluster,
+	mgmtAPI legacyRFSchemaManagement,
+	managed legacyRFManagedProjection,
+	logger logr.Logger,
+) result.ReconcileResult {
+	snapshot, err := validatedLegacyRFSchemaSnapshot(kc)
+	if err != nil {
+		return result.Error(err)
+	}
+	currentPlan, err := BuildLegacyRFCurrentPlan(kc)
+	if err != nil {
+		return result.Error(err)
+	}
+	if err := ValidateCurrentPlan(snapshot, currentPlan); err != nil {
+		return result.Error(err)
+	}
+	live, err := readLegacyRFSchema(mgmtAPI)
+	if err != nil {
+		return result.Error(err)
+	}
+	plan, err := buildLegacyRFSchemaPlan(snapshot.Replication, live, managed)
+	if err != nil {
+		var drift *legacyRFExternalDriftError
+		if goerrors.As(err, &drift) {
+			r.transitionLegacyRFSchemaCondition(kc, corev1.ConditionFalse,
+				string(api.LegacyRFReasonExternalReplicationDrift),
+				fmt.Sprintf("External replication for %s differs from the accepted snapshot; resolve the drift, "+
+					"or accept it with spec.cassandra.legacyReplication.acceptLiveReplication.", drift.Keyspace))
+			// Unrequested drift blocks only the system keyspace DDL, not the rest of the reconcile.
+			return result.Continue()
+		}
+		return result.Error(err)
+	}
+
+	if len(plan.Changes) == 0 {
+		r.transitionLegacyRFSchemaCondition(kc, corev1.ConditionTrue, "ReplicationValidated",
+			"All legacy system-keyspace external replication matches the accepted snapshot.")
+		return result.Continue()
+	}
+	change := plan.Changes[0]
+	if err := mgmtAPI.AlterKeyspace(change.Keyspace, change.Replication); err != nil {
+		if kerrors.IsSchemaDisagreement(err) {
+			return result.RequeueSoon(r.DefaultDelay)
+		}
+		logger.Error(err, "Failed to alter managed system-keyspace replication", "keyspace", change.Keyspace)
+		return result.Error(fmt.Errorf("alter managed replication for %s: %w", change.Keyspace, err))
+	}
+	return result.RequeueSoon(r.DefaultDelay)
+}
+
+func validatedLegacyRFSchemaSnapshot(kc *api.K8ssandraCluster) (*api.LegacyRFSnapshot, error) {
+	status := kc.Status.LegacyRFDiscovery
+	if status == nil || status.Phase != api.LegacyRFDiscoveryPhaseAccepted || status.AcceptedSnapshot == nil {
+		return nil, fmt.Errorf("reconcile accepted legacy RF schema: accepted discovery snapshot is required")
+	}
+	snapshot := status.AcceptedSnapshot
+	if !legacyRFSnapshotIsIntact(status) {
+		return nil, fmt.Errorf("reconcile accepted legacy RF schema: snapshot hash mismatch")
+	}
+	if snapshot.Replication.SystemAuth == nil || snapshot.Replication.SystemTraces == nil || snapshot.Replication.SystemDistributed == nil {
+		return nil, fmt.Errorf("reconcile accepted legacy RF schema: all three snapshot keyspaces are required")
+	}
+	return snapshot, nil
+}
+
+func (r *K8ssandraClusterReconciler) transitionLegacyRFSchemaCondition(
+	kc *api.K8ssandraCluster,
+	status corev1.ConditionStatus,
+	reason string,
+	message string,
+) {
+	for _, current := range kc.Status.Conditions {
+		if current.Type == api.SystemKeyspaceReplicationReady &&
+			current.Status == status && current.Reason == reason && current.Message == message {
+			return
+		}
+	}
+	now := metav1.Now()
+	kc.Status.SetCondition(api.K8ssandraClusterCondition{
+		Type: api.SystemKeyspaceReplicationReady, Status: status, Reason: reason,
+		Message: message, LastTransitionTime: &now,
+	})
+	if r.Recorder == nil {
+		return
+	}
+	eventType := corev1.EventTypeNormal
+	if status == corev1.ConditionFalse {
+		eventType = corev1.EventTypeWarning
+	}
+	r.Recorder.Eventf(kc, nil, eventType, reason, "SystemKeyspaceReplicationValidation", message)
 }
 
 // updateUserKeyspacesReplication updates the replication factor of user-defined keyspaces.

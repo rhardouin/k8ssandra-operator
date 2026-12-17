@@ -98,6 +98,10 @@ type ManagementApiFacade interface {
 	// GetSchemaVersions list all of the schema versions know to this node. The map keys are schema version UUIDs.
 	// The values are list of node IPs.
 	GetSchemaVersions() (map[string][]string, error)
+
+	// GetEndpointStates calls the management API "GET /metadata/endpoints" endpoint and returns the
+	// gossip state of every endpoint the node knows, including nodes that left the ring.
+	GetEndpointStates() ([]httphelper.EndpointState, error)
 }
 
 type defaultManagementApiFacade struct {
@@ -321,6 +325,23 @@ func (r *defaultManagementApiFacade) GetSchemaVersions() (map[string][]string, e
 	}
 
 	return nil, fmt.Errorf("failed to get schema version on all pods in CassandraDatacenter %v", utils.GetKey(r.dc))
+}
+
+func (r *defaultManagementApiFacade) GetEndpointStates() ([]httphelper.EndpointState, error) {
+	pods, err := r.fetchDatacenterPods()
+	if err != nil {
+		return nil, err
+	}
+
+	for _, pod := range pods {
+		if endpoints, err := r.nodeMgmtClient.CallMetadataEndpointsEndpoint(&pod); err != nil {
+			r.logger.V(4).Error(err, "failed to read endpoint states", "Pod", pod.Name)
+		} else {
+			return endpoints.Entity, nil
+		}
+	}
+
+	return nil, fmt.Errorf("failed to get endpoint states on all pods in CassandraDatacenter %v", utils.GetKey(r.dc))
 }
 
 func (r *defaultManagementApiFacade) HasSchemaAgreement() (bool, error) {

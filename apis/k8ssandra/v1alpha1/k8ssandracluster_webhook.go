@@ -19,6 +19,7 @@ package v1alpha1
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -27,6 +28,7 @@ import (
 	medusaapi "github.com/k8ssandra/k8ssandra-operator/apis/medusa/v1alpha1"
 	reaperapi "github.com/k8ssandra/k8ssandra-operator/apis/reaper/v1alpha1"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 
@@ -38,7 +40,6 @@ import (
 )
 
 var (
-	clientCache                 *clientcache.ClientCache
 	ErrNumTokens                = fmt.Errorf("num_tokens value can't be changed")
 	ErrNoServerVersion          = fmt.Errorf("serverVersion should be set globally or at DC level")
 	ErrReaperKeyspace           = fmt.Errorf("reaper keyspace can not be changed")
@@ -60,35 +61,43 @@ var (
 var webhookLog = logf.Log.WithName("k8ssandracluster-webhook")
 
 func SetupK8ssandraClusterWebhookWithManager(mgr ctrl.Manager, cCache *clientcache.ClientCache) error {
-	clientCache = cCache
+	if mgr == nil {
+		return errors.New("setup K8ssandraCluster webhook: manager is required")
+	}
+	if cCache == nil {
+		return errors.New("setup K8ssandraCluster webhook: client cache is required")
+	}
+	validator := &K8ssandraClusterCustomValidator{clientCache: cCache}
 	return ctrl.NewWebhookManagedBy(mgr, &K8ssandraCluster{}).
-		WithValidator(&K8ssandraClusterCustomValidator{}).
+		WithValidator(validator).
 		Complete()
 }
 
-var _ admission.Defaulter[*K8ssandraCluster] = &K8ssandraClusterCustomDefaulter{}
-
-type K8ssandraClusterCustomDefaulter struct {
-}
-
-// Default implements webhook.Defaulter so a webhook will be registered for the type
-func (r *K8ssandraClusterCustomDefaulter) Default(ctx context.Context, obj *K8ssandraCluster) error {
-	return nil
-}
+// Enrolment in legacy RF discovery is opt-in: the owner sets the marker annotation when the
+// cluster is created. The k8ssandra-legacy-rf-enrolment ValidatingAdmissionPolicy forbids adding,
+// changing or removing it afterwards, even while this webhook is unavailable.
 
 //+kubebuilder:webhook:path=/validate-k8ssandra-io-v1alpha1-k8ssandracluster,mutating=false,failurePolicy=fail,sideEffects=None,groups=k8ssandra.io,resources=k8ssandraclusters,verbs=create;update,versions=v1alpha1,name=vk8ssandracluster.kb.io,admissionReviewVersions=v1
 
 var _ admission.Validator[*K8ssandraCluster] = &K8ssandraClusterCustomValidator{}
 
+// +kubebuilder:object:generate=false
 type K8ssandraClusterCustomValidator struct {
+	clientCache *clientcache.ClientCache
 }
 
 // ValidateCreate implements webhook.Validator so a webhook will be registered for the type
 func (v *K8ssandraClusterCustomValidator) ValidateCreate(ctx context.Context, obj *K8ssandraCluster) (admission.Warnings, error) {
 	webhookLog.Info("validate K8ssandraCluster create", "K8ssandraCluster", obj.Name)
 
-	if err := validateK8ssandraCluster(obj); err != nil {
+	if err := v.validateCluster(obj); err != nil {
 		return nil, err
+	}
+	// Second layer behind the k8ssandra-legacy-rf-enrolment ValidatingAdmissionPolicy.
+	if obj.Spec.Cassandra != nil && len(obj.Spec.Cassandra.AdditionalSeeds) != 0 &&
+		obj.GetAnnotations()[LegacyRFDiscoveryMarkerAnnotation] == "" {
+		return nil, fmt.Errorf("a K8ssandraCluster created with additionalSeeds must set annotation %s to %q (preserve the legacy system keyspace replication) or %q (stock behaviour)",
+			LegacyRFDiscoveryMarkerAnnotation, LegacyRFDiscoveryMarkerVersion, LegacyRFDiscoveryOptOut)
 	}
 
 	return nil, validateServerVersion(obj.Spec.Cassandra)
@@ -103,6 +112,33 @@ func validateServerVersion(cassandra *CassandraClusterTemplate) error {
 	return nil
 }
 
+func (v *K8ssandraClusterCustomValidator) validateCluster(cluster *K8ssandraCluster) error {
+	if err := validateLegacyRFDiscovery(cluster); err != nil {
+		return err
+	}
+	if err := validateLegacyReplicationRequests(cluster); err != nil {
+		return err
+	}
+	if v.clientCache != nil {
+		if err := validateK8sContexts(cluster, v.clientCache); err != nil {
+			return err
+		}
+	}
+	return validateK8ssandraCluster(cluster)
+}
+
+func validateK8sContexts(cluster *K8ssandraCluster, clientCache *clientcache.ClientCache) error {
+	if cluster.Spec.Cassandra == nil {
+		return nil
+	}
+	for _, datacenter := range cluster.Spec.Cassandra.Datacenters {
+		if _, err := clientCache.GetRemoteClient(datacenter.K8sContext); err != nil {
+			return errors.Wrap(err, fmt.Sprintf("unable to find k8sContext %s from ClientConfigs", datacenter.K8sContext))
+		}
+	}
+	return nil
+}
+
 func validateK8ssandraCluster(r *K8ssandraCluster) error {
 	hasClusterStorageConfig := r.Spec.Cassandra.StorageConfig != nil
 	for _, dc := range r.Spec.Cassandra.Datacenters {
@@ -111,13 +147,6 @@ func validateK8ssandraCluster(r *K8ssandraCluster) error {
 			return fmt.Errorf(
 				"invalid DC name (you might want to use datacenterName to override the name used in Cassandra): %s",
 				strings.Join(dns1035Errs, ", "))
-		}
-
-		// Verify given k8s-context is correct
-		_, err := clientCache.GetRemoteClient(dc.K8sContext)
-		if err != nil {
-			// No client found for this context name, reject
-			return errors.Wrap(err, fmt.Sprintf("unable to find k8sContext %s from ClientConfigs", dc.K8sContext))
 		}
 
 		// StorageConfig must be set at DC or Cluster level
@@ -192,7 +221,18 @@ func validateStatefulsetNameSize(r *K8ssandraCluster) error {
 func (v *K8ssandraClusterCustomValidator) ValidateUpdate(ctx context.Context, oldCluster *K8ssandraCluster, newCluster *K8ssandraCluster) (admission.Warnings, error) {
 	webhookLog.Info("validate K8ssandraCluster update", "K8ssandraCluster", newCluster.Name)
 
-	if err := validateK8ssandraCluster(newCluster); err != nil {
+	// Second layer behind the k8ssandra-legacy-rf-enrolment ValidatingAdmissionPolicy.
+	if stockMarker := func(marker string) string {
+		if marker == LegacyRFDiscoveryOptOut {
+			return ""
+		}
+		return marker
+	}; stockMarker(oldCluster.GetAnnotations()[LegacyRFDiscoveryMarkerAnnotation]) !=
+		stockMarker(newCluster.GetAnnotations()[LegacyRFDiscoveryMarkerAnnotation]) {
+		return nil, errors.New("annotation " + LegacyRFDiscoveryMarkerAnnotation + " is immutable")
+	}
+
+	if err := v.validateCluster(newCluster); err != nil {
 		return nil, err
 	}
 
@@ -229,6 +269,115 @@ func (v *K8ssandraClusterCustomValidator) ValidateUpdate(ctx context.Context, ol
 	}
 
 	return nil, nil
+}
+
+func validateLegacyRFDiscovery(cluster *K8ssandraCluster) error {
+	marker, marked := cluster.GetAnnotations()[LegacyRFDiscoveryMarkerAnnotation]
+	if marked && marker != LegacyRFDiscoveryMarkerVersion && marker != LegacyRFDiscoveryOptOut {
+		return fmt.Errorf("discovery marker must be %q or %q", LegacyRFDiscoveryMarkerVersion, LegacyRFDiscoveryOptOut)
+	}
+	marked = marked && marker == LegacyRFDiscoveryMarkerVersion
+	if cluster.Spec.Cassandra == nil {
+		return nil
+	}
+	if serverType := cluster.Spec.Cassandra.ServerType; serverType != "" && serverType != ServerDistributionCassandra {
+		return nil
+	}
+	if err := validateLegacyRFSecretReference(
+		cluster.Spec.Cassandra.LegacyCqlCredentialsSecretRef,
+		"legacy CQL credential Secret",
+	); err != nil {
+		return err
+	}
+	if err := validateLegacyRFSecretReference(
+		cluster.Spec.Cassandra.LegacyCqlTLSSecretRef,
+		"legacy CQL TLS Secret",
+	); err != nil {
+		return err
+	}
+	// Only objects carrying the discovery marker are bound by the discovery seed contract. The
+	// marker is set by the owner on create to enrol the cluster; other clusters keep the hostname
+	// support additionalSeeds has always documented.
+	if !marked || len(cluster.Spec.Cassandra.AdditionalSeeds) == 0 {
+		return nil
+	}
+	if len(cluster.Spec.Cassandra.AdditionalSeeds) > LegacyRFDiscoveryMaxSeeds {
+		return fmt.Errorf("legacy RF discovery supports at most %d additionalSeeds", LegacyRFDiscoveryMaxSeeds)
+	}
+	if cluster.Spec.UseExternalSecrets() {
+		return errors.New("legacy RF discovery requires the internal Secrets provider")
+	}
+	return validateLegacyRFSeeds(cluster.Spec.Cassandra.AdditionalSeeds)
+}
+
+// validateLegacyReplicationRequests accepts requests only on an enrolled cluster, and only
+// non-empty, unique legacy datacenter names that are not managed datacenters.
+func validateLegacyReplicationRequests(cluster *K8ssandraCluster) error {
+	if cluster.Spec.Cassandra == nil || cluster.Spec.Cassandra.LegacyReplication == nil {
+		return nil
+	}
+	if cluster.GetAnnotations()[LegacyRFDiscoveryMarkerAnnotation] != LegacyRFDiscoveryMarkerVersion {
+		return errors.New("spec.cassandra.legacyReplication requires a cluster enrolled in legacy RF discovery")
+	}
+	managed := map[string]struct{}{}
+	for _, datacenter := range cluster.Spec.Cassandra.Datacenters {
+		managed[datacenter.CassDcName()] = struct{}{}
+	}
+	seen := map[string]struct{}{}
+	for index, name := range cluster.Spec.Cassandra.LegacyReplication.RetireDatacenters {
+		if name == "" || strings.TrimSpace(name) != name {
+			return fmt.Errorf("legacyReplication.retireDatacenters[%d] must be a datacenter name", index)
+		}
+		if _, duplicate := seen[name]; duplicate {
+			return fmt.Errorf("legacyReplication.retireDatacenters lists %q twice", name)
+		}
+		if _, isManaged := managed[name]; isManaged {
+			return fmt.Errorf("legacyReplication.retireDatacenters lists managed datacenter %q", name)
+		}
+		seen[name] = struct{}{}
+	}
+	return nil
+}
+
+func validateLegacyRFSecretReference(reference *corev1.LocalObjectReference, fieldName string) error {
+	if reference == nil {
+		return nil
+	}
+	if validationErrors := validation.IsDNS1123Subdomain(reference.Name); len(validationErrors) > 0 {
+		return fmt.Errorf("%s name is invalid: %s", fieldName, strings.Join(validationErrors, ", "))
+	}
+	return nil
+}
+
+func validateLegacyRFSeeds(seeds []string) error {
+	for index, seed := range seeds {
+		if _, err := CanonicalLegacyRFSeedHost(seed); err != nil {
+			return fmt.Errorf("additionalSeeds[%d] %s", index, err.Error())
+		}
+	}
+	return nil
+}
+
+// CanonicalLegacyRFSeedHost returns the canonical host of an enrolled additionalSeeds entry: an IP
+// literal without port or zone (IPv4-mapped IPv6 unmapped), or a lower-cased DNS-1123 hostname.
+// A hostname whose last label is numeric is rejected so that it can never be read as an IP address.
+func CanonicalLegacyRFSeedHost(seed string) (string, error) {
+	const invalid = "must be an IP literal or a DNS hostname, without whitespace, port or zone"
+	if seed == "" || strings.TrimSpace(seed) != seed {
+		return "", errors.New(invalid)
+	}
+	if address, err := netip.ParseAddr(seed); err == nil {
+		if address.Zone() != "" {
+			return "", errors.New(invalid)
+		}
+		return address.Unmap().String(), nil
+	}
+	host := strings.ToLower(seed)
+	labels := strings.Split(host, ".")
+	if len(validation.IsDNS1123Subdomain(host)) > 0 || strings.Trim(labels[len(labels)-1], "0123456789") == "" {
+		return "", errors.New(invalid)
+	}
+	return host, nil
 }
 
 func validateUpdateNumTokens(

@@ -22,6 +22,11 @@ webhooks:
   objectSelector:
     matchLabels:
       app.kubernetes.io/created-by: cass-operator
+    matchExpressions:
+    - key: control-plane
+      operator: NotIn
+      values:
+      - k8ssandra-operator
   {{- if .Values.global.watchNamespaces }}
   namespaceSelector:
     matchExpressions:
